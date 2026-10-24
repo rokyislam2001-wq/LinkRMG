@@ -1,0 +1,257 @@
+export type UserRole = 'factory' | 'buyer' | 'supplier' | 'professional' | 'admin';
+
+export type VerificationStatus = 'pending' | 'verified' | 'rejected' | 'needs_correction';
+
+export type AccountStatus = 'active' | 'suspended' | 'pending';
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  companyName?: string;
+  phone?: string;
+  accountStatus: AccountStatus;
+  avatarUrl?: string;
+  createdAt: string;
+}
+
+export type ManufacturingType = 
+  | 'Knitwear'
+  | 'Woven'
+  | 'Sweater'
+  | 'Denim'
+  | 'Outerwear'
+  | 'Sportswear'
+  | 'Activewear'
+  | 'Lingerie & Undergarments'
+  | 'Workwear & Uniforms'
+  | 'Children & Babywear'
+  | 'Home Textile';
+
+export interface FactoryCapability {
+  id: string;
+  factoryId: string;
+  productCategory: string;
+  monthlyCapacity: number;
+  capacityUnit: string; // e.g., 'pcs', 'dozens'
+  minimumOrderQuantity: number;
+  leadTimeDays: number;
+}
+
+export interface FactoryMachinery {
+  id: string;
+  factoryId: string;
+  machineType: string;
+  brandModel?: string;
+  quantity: number;
+  operationalStatus: 'Operational' | 'Maintenance' | 'Standby';
+  notes?: string;
+}
+
+export interface Certification {
+  id: string;
+  factoryId: string;
+  certificationType: 'BSCI' | 'OEKO-TEX Standard 100' | 'WRAP' | 'GOTS' | 'ISO 9001' | 'ISO 14001' | 'LEED Certified' | 'SEDEX SMETA' | 'RCS' | 'HIGG Index';
+  issuer: string;
+  issueDate: string;
+  expiryDate: string;
+  verificationStatus: VerificationStatus;
+  documentPath?: string;
+}
+
+export interface Factory {
+  id: string;
+  ownerId: string;
+  name: string;
+  slug: string;
+  tagline: string;
+  description: string;
+  address: string;
+  district: string; // Dhaka, Gazipur, Narayanganj, Chattogram, Mymensingh, etc.
+  industrialArea?: string; // Ashulia, Mirpur, Konabari, Kanchpur, CEPZ, DEPZ, etc.
+  manufacturingTypes: ManufacturingType[];
+  yearEstablished: number;
+  totalWorkers: number;
+  complianceScore: number; // 0 - 100
+  website?: string;
+  contactEmail: string;
+  contactPhone: string;
+  verificationStatus: VerificationStatus;
+  coverImage: string;
+  logoUrl?: string;
+  images?: string[];
+  capabilities: FactoryCapability[];
+  machinery: FactoryMachinery[];
+  certifications: Certification[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SupplierCategory = 
+  | 'Fabric & Yarn'
+  | 'Buttons & Zippers (Accessories)'
+  | 'Packaging Materials'
+  | 'Sewing & Industrial Machinery'
+  | 'Dyeing, Washing & Printing'
+  | 'Testing Laboratories'
+  | 'Compliance & Consulting Services';
+
+export interface SupplierProduct {
+  id: string;
+  supplierId: string;
+  productName: string;
+  category: SupplierCategory;
+  description: string;
+  minimumOrderQuantity: number;
+  unit: string;
+  leadTime: string;
+  imageUrl?: string;
+}
+
+export interface Supplier {
+  id: string;
+  ownerId: string;
+  companyName: string;
+  category: SupplierCategory;
+  description: string;
+  address: string;
+  district: string;
+  verificationStatus: VerificationStatus;
+  contactEmail: string;
+  contactPhone: string;
+  logoUrl?: string;
+  coverImage?: string;
+  products: SupplierProduct[];
+  createdAt: string;
+}
+
+export type RfqStatus = 'open' | 'under_review' | 'awarded' | 'closed';
+
+export interface BuyerRequest {
+  id: string;
+  buyerId: string;
+  buyerName: string;
+  buyerCompany: string;
+  productType: ManufacturingType | string;
+  description: string;
+  quantity: number;
+  unit: string;
+  targetPrice?: number;
+  currency: string;
+  deliveryDate: string;
+  destinationMarket: string; // e.g. 'EU / Germany', 'USA', 'UK', 'Japan'
+  requiredCapabilities?: string[];
+  status: RfqStatus;
+  attachmentUrl?: string;
+  createdAt: string;
+  quotationCount?: number;
+}
+
+export type QuotationStatus = 'submitted' | 'accepted' | 'declined' | 'negotiating';
+
+export interface Quotation {
+  id: string;
+  buyerRequestId: string;
+  factoryId: string;
+  factoryName: string;
+  submittedBy: string;
+  quotedPrice: number;
+  currency: string;
+  leadTimeDays: number;
+  validityDate: string;
+  terms: string;
+  status: QuotationStatus;
+  createdAt: string;
+}
+
+export type InquiryStatus = 'pending' | 'responded' | 'in_discussion' | 'closed';
+
+export interface Inquiry {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderEmail: string;
+  senderCompany?: string;
+  recipientId: string;
+  factoryId?: string;
+  factoryName?: string;
+  supplierId?: string;
+  supplierName?: string;
+  buyerRequestId?: string;
+  subject: string;
+  message: string;
+  status: InquiryStatus;
+  createdAt: string;
+}
+
+export interface Job {
+  id: string;
+  employerId: string;
+  companyName: string;
+  companyLogo?: string;
+  title: string;
+  department: 'Merchandising' | 'Production & Planning' | 'Quality Assurance (QA/QC)' | 'IE & Work Study' | 'Textile Engineering' | 'Compliance & HR' | 'Supply Chain' | 'CAD & Pattern';
+  location: string;
+  employmentType: 'Full-time' | 'Contractual' | 'Part-time';
+  experienceRequired: string;
+  salaryMin?: number;
+  salaryMax?: number;
+  currency: string;
+  deadline: string;
+  description: string;
+  requirements: string[];
+  status: 'active' | 'closed' | 'draft';
+  createdAt: string;
+}
+
+export interface JobApplication {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  companyName: string;
+  applicantId: string;
+  applicantName: string;
+  applicantEmail: string;
+  applicantPhone: string;
+  resumeUrl?: string;
+  resumeFileName?: string;
+  coverLetter: string;
+  status: 'submitted' | 'reviewing' | 'shortlisted' | 'rejected';
+  createdAt: string;
+}
+
+export interface NotificationItem {
+  id: string;
+  userId: string;
+  title: string;
+  message: string;
+  notificationType: 'inquiry' | 'rfq' | 'quotation' | 'verification' | 'job' | 'system';
+  readAt?: string;
+  linkUrl?: string;
+  createdAt: string;
+}
+
+export interface AuditLog {
+  id: string;
+  actorId: string;
+  actorName: string;
+  action: string;
+  entityType: 'factory' | 'supplier' | 'user' | 'rfq' | 'job' | 'certification';
+  entityId: string;
+  details?: string;
+  createdAt: string;
+}
+
+export interface IndustryInsight {
+  id: string;
+  title: string;
+  category: 'Export Trends' | 'Sustainability & ESG' | 'Automation & Tech' | 'Compliance & Standards' | 'Market Report';
+  summary: string;
+  content: string;
+  author: string;
+  source: string;
+  publishedAt: string;
+  readTime: string;
+  imageUrl: string;
+}
