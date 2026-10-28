@@ -52,7 +52,7 @@ export const InsightsPage: React.FC = () => {
       title: 'Digitalization of RMG Supply Chains: Why Factory Intelligence Matters',
       category: 'Automation & Tech',
       summary: 'Why international sourcing directors are replacing static company directories with verified machinery, capacity, and real-time production capability platforms.',
-      content: 'Global apparel sourcing has evolved beyond brand names and brochures. Modern buyers require verifiable proof of machinery gauge, line capacity, operational audits, and direct communication with tier-1 and tier-2 manufacturers. Platforms like Loomatrix provide the transparency and verified documentation needed to reduce lead times and avoid compliance bottlenecks.',
+      content: 'Global apparel sourcing has evolved beyond brand names and brochures. Modern buyers require verifiable proof of machinery gauge, line capacity, operational audits, and direct communication with tier-1 and tier-2 manufacturers. Platforms like LinkRMG provide the transparency and verified documentation needed to reduce lead times and avoid compliance bottlenecks.',
       author: 'TechTextil Analysis Team',
       source: 'Apparel Industrial Engineering Review',
       publishedAt: '2026-10-02',
@@ -206,7 +206,7 @@ export const InsightsPage: React.FC = () => {
             <div className="text-sm space-y-3 pt-2">
               <p>{selectedInsight.content}</p>
               <p>
-                Loomatrix regularly monitors verified audit reports and trade circulars to provide authentic supply chain intelligence for foreign investors and domestic garment producers.
+                LinkRMG regularly monitors verified audit reports and trade circulars to provide authentic supply chain intelligence for foreign investors and domestic garment producers.
               </p>
             </div>
 

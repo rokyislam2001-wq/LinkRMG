@@ -14,10 +14,10 @@ import {
 export const initialProfiles: UserProfile[] = [
   {
     id: 'user-admin-1',
-    email: 'admin@loomatrix.rmg',
+    email: 'admin@linkrmg.com',
     fullName: 'Kamal Hossain',
     role: 'admin',
-    companyName: 'Loomatrix Platform Administration',
+    companyName: 'LinkRMG Platform Administration',
     phone: '+880 1711-000001',
     accountStatus: 'active',
     avatarUrl: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=250&q=80',
@@ -766,7 +766,7 @@ export const initialInquiries: Inquiry[] = [
     factoryId: 'fac-1',
     factoryName: 'GreenThread Eco Apparel Ltd.',
     subject: 'Factory audit and MOQ inquiry for 100% Organic Pique Polos',
-    message: 'Hello Zahid, We reviewed your GreenThread profile on Loomatrix and were very impressed with your LEED Platinum credentials. We are planning a 50,000 pcs organic polo program for Spring 2027. Could you please share your latest BSCI audit report and available production slots for Q1 2027?',
+    message: 'Hello Zahid, We reviewed your GreenThread profile on LinkRMG and were very impressed with your LEED Platinum credentials. We are planning a 50,000 pcs organic polo program for Spring 2027. Could you please share your latest BSCI audit report and available production slots for Q1 2027?',
     status: 'in_discussion',
     createdAt: '2026-10-21T09:30:00Z'
   },
@@ -934,7 +934,7 @@ export const initialInsights: IndustryInsight[] = [
     title: 'Digitalization of RMG Supply Chains: Why Factory Intelligence Matters',
     category: 'Automation & Tech',
     summary: 'Why international sourcing directors are replacing static company directories with verified machinery, capacity, and real-time production capability platforms.',
-    content: 'Global apparel sourcing has evolved beyond brand names and brochures. Modern buyers require verifiable proof of machinery gauge, line capacity, operational audits, and direct communication with tier-1 and tier-2 manufacturers. Platforms like Loomatrix provide the transparency and verified documentation needed to reduce lead times and avoid compliance bottlenecks.',
+    content: 'Global apparel sourcing has evolved beyond brand names and brochures. Modern buyers require verifiable proof of machinery gauge, line capacity, operational audits, and direct communication with tier-1 and tier-2 manufacturers. Platforms like LinkRMG provide the transparency and verified documentation needed to reduce lead times and avoid compliance bottlenecks.',
     author: 'TechTextil Analysis Team',
     source: 'Apparel Industrial Engineering Review',
     publishedAt: '2026-10-02',

@@ -1,14 +1,14 @@
-# Loomatrix (LinkRMG) — Bangladesh RMG Ecosystem Platform
+# LinkRMG — Bangladesh RMG Ecosystem Platform
 
 > **Brand Tagline:** Connecting Bangladesh's RMG Ecosystem  
-> **Brand Name:** Loomatrix (LinkRMG)  
+> **Brand Name:** LinkRMG  
 > **Mission:** Unifying garment manufacturers, international buyers, textile mills, trims suppliers, and apparel professionals through a verified digital business network.
 
 ---
 
 ## 1. Project Overview
 
-**Loomatrix** is a full-stack B2B marketplace and supply-chain intelligence web platform designed specifically for Bangladesh's Ready-Made Garments (RMG) industry. It bridges the critical information gap between global buyers seeking compliant factories and Bangladeshi apparel manufacturers looking for international order opportunities.
+**LinkRMG** is a full-stack B2B marketplace and supply-chain intelligence web platform designed specifically for Bangladesh's Ready-Made Garments (RMG) industry. It bridges the critical information gap between global buyers seeking compliant factories and Bangladeshi apparel manufacturers looking for international order opportunities.
 
 ### Key Capabilities
 - **Verified Factory Intelligence:** Detailed manufacturing capabilities, equipment inventory (single needle, overlock, flatlock, circular knit, laser, ozone), monthly capacities, MOQs, and third-party compliance credentials (LEED Platinum, BSCI Grade A, WRAP, GOTS, OEKO-TEX Standard 100, HIGG Index).

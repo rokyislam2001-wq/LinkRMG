@@ -12,11 +12,11 @@ export const Footer: React.FC = () => {
           <div className="lg:col-span-2 space-y-4">
             <div className="flex items-center gap-2.5">
               <div className="w-10 h-10 rounded-xl bg-lime-accent text-rmg-900 flex items-center justify-center font-black text-xl">
-                L
+                LR
               </div>
               <div>
-                <span className="font-extrabold text-2xl tracking-tight text-white">Loomatrix</span>
-                <span className="ml-2 text-xs bg-rmg-800 text-lime-accent px-2 py-0.5 rounded font-mono font-bold">LinkRMG</span>
+                <span className="font-extrabold text-2xl tracking-tight text-white">LinkRMG</span>
+                <span className="ml-2 text-xs bg-rmg-800 text-lime-accent px-2 py-0.5 rounded font-mono font-bold">Ecosystem</span>
               </div>
             </div>
 
@@ -31,7 +31,7 @@ export const Footer: React.FC = () => {
               </div>
               <div className="flex items-center gap-2">
                 <Mail className="w-4 h-4 text-lime-accent" />
-                <span>ecosystem@loomatrix.rmg</span>
+                <span>ecosystem@linkrmg.com</span>
               </div>
               <div className="flex items-center gap-2">
                 <Phone className="w-4 h-4 text-lime-accent" />
@@ -85,7 +85,7 @@ export const Footer: React.FC = () => {
 
         {/* Bottom bar */}
         <div className="pt-8 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-gray-500">
-          <p>© {new Date().getFullYear()} Loomatrix / LinkRMG. All rights reserved.</p>
+          <p>© {new Date().getFullYear()} LinkRMG. All rights reserved.</p>
           <div className="flex flex-wrap items-center gap-6">
             <span>Verified Badge indicates documented certificate check, not commercial guarantee.</span>
             <Link to="/insights" className="hover:text-gray-300">Compliance Methodology</Link>

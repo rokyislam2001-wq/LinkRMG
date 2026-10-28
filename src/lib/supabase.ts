@@ -14,4 +14,4 @@ export const isSupabaseConfigured = Boolean(
 // Fallback dummy client if credentials aren't set yet
 export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey)
-  : createClient('https://placeholder-loomatrix.supabase.co', 'placeholder-key');
+  : createClient('https://placeholder-linkrmg.supabase.co', 'placeholder-key');

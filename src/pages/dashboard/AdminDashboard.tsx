@@ -90,7 +90,7 @@ export const AdminDashboard: React.FC = () => {
                 <span className="text-xs text-rmg-300">Level 5 Security</span>
               </div>
               <h1 className="text-2xl font-extrabold text-white mt-1">
-                Loomatrix Governance & Verification Center
+                LinkRMG Governance & Verification Center
               </h1>
               <p className="text-xs text-rmg-200">
                 Logged in as {currentUser?.fullName || 'Kamal Hossain (Platform Admin)'} • Real-time DB sync

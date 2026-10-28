@@ -57,7 +57,7 @@ export const HowItWorks: React.FC = () => {
             Streamlined Supply Chain
           </span>
           <h2 className="text-2xl sm:text-3xl font-extrabold text-gray-900 tracking-tight">
-            How Loomatrix Simplifies RMG Sourcing
+            How LinkRMG Simplifies Sourcing
           </h2>
           <p className="text-sm text-gray-600 mt-2">
             A transparent digital business network designed to replace fragmented directories with structured, verifiable trade connections.

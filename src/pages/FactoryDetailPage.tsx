@@ -427,7 +427,7 @@ export const FactoryDetailPage: React.FC = () => {
                   <span>Platform Verification Notice</span>
                 </div>
                 <p>
-                  The verified badge certifies that business registration and third-party audit reports have been reviewed by Loomatrix. Always execute standard commercial contracts.
+                  The verified badge certifies that business registration and third-party audit reports have been reviewed by LinkRMG. Always execute standard commercial contracts.
                 </p>
               </div>
             </div>

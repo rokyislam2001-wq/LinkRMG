@@ -96,7 +96,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // create role profile if none exists
       const dummy: UserProfile = {
         id: `user-${newRole}-${Date.now()}`,
-        email: `${newRole}@loomatrix.example.com`,
+        email: `${newRole}@linkrmg.com`,
         fullName: `${newRole.toUpperCase()} Account`,
         role: newRole,
         accountStatus: 'active',

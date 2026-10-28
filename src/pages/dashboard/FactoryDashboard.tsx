@@ -264,7 +264,7 @@ export const FactoryDashboard: React.FC = () => {
           <div className="bg-white rounded-2xl p-6 sm:p-8 border border-gray-200 shadow-sm space-y-6">
             <div>
               <h2 className="text-lg font-bold text-gray-900">Company Information</h2>
-              <p className="text-xs text-gray-500">Public profile details displayed on the Loomatrix directory.</p>
+              <p className="text-xs text-gray-500">Public profile details displayed on the LinkRMG directory.</p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -426,7 +426,7 @@ export const FactoryDashboard: React.FC = () => {
           <div className="bg-white rounded-2xl p-6 sm:p-8 border border-gray-200 shadow-sm space-y-4">
             <div>
               <h2 className="text-lg font-bold text-gray-900">Audited Compliance Certifications</h2>
-              <p className="text-xs text-gray-500">Certificates verified by the Loomatrix compliance administration desk.</p>
+              <p className="text-xs text-gray-500">Certificates verified by the LinkRMG compliance administration desk.</p>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">

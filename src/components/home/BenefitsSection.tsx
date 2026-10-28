@@ -11,7 +11,7 @@ export const BenefitsSection: React.FC = () => {
             Ecosystem Value Proposition
           </span>
           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            Why the RMG Industry Connects on Loomatrix
+            Why the RMG Industry Connects on LinkRMG
           </h2>
           <p className="text-sm text-rmg-200 mt-2">
             Engineered to overcome compliance opacity, middleman fragmentation, and slow quotation cycles.

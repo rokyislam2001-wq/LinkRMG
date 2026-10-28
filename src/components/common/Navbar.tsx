@@ -100,12 +100,12 @@ export const Navbar: React.FC = () => {
           {/* Brand Logo */}
           <Link to="/" className="flex items-center gap-2.5 group">
             <div className="w-10 h-10 rounded-xl bg-lime-accent text-rmg-900 flex items-center justify-center font-black text-xl shadow-sm group-hover:scale-105 transition-transform">
-              L
+              LR
             </div>
             <div>
               <div className="flex items-center gap-1.5 leading-none">
-                <span className="font-extrabold text-xl tracking-tight text-white">Loomatrix</span>
-                <span className="text-[10px] bg-rmg-800 text-lime-accent px-1.5 py-0.5 rounded font-mono font-bold">LinkRMG</span>
+                <span className="font-extrabold text-xl tracking-tight text-white">LinkRMG</span>
+                <span className="text-[10px] bg-rmg-800 text-lime-accent px-1.5 py-0.5 rounded font-mono font-bold">Platform</span>
               </div>
               <p className="text-[10.5px] text-rmg-200 font-medium tracking-tight mt-0.5">Connecting Bangladesh's RMG Ecosystem</p>
             </div>

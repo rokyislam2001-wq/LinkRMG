@@ -67,9 +67,9 @@ export const RegisterPage: React.FC = () => {
         <div className="text-center">
           <Link to="/" className="inline-flex items-center gap-2 mb-3">
             <div className="w-10 h-10 rounded-xl bg-lime-accent text-rmg-900 flex items-center justify-center font-black text-xl shadow-sm">
-              L
+              LR
             </div>
-            <span className="font-extrabold text-2xl tracking-tight text-gray-900">Loomatrix</span>
+            <span className="font-extrabold text-2xl tracking-tight text-gray-900">LinkRMG</span>
           </Link>
           <h2 className="text-2xl font-extrabold text-gray-900">
             Join Bangladesh's RMG Ecosystem
