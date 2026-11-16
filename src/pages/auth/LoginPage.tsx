@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { UserRole } from '../../types';
 import { LogIn, Sparkles, Building2, Globe2, Layers, Briefcase, ShieldCheck } from 'lucide-react';
+import { BrandLogo } from '../../components/common/BrandLogo';
 
 export const LoginPage: React.FC = () => {
   const { login, switchRole } = useAuth();
@@ -74,12 +75,9 @@ export const LoginPage: React.FC = () => {
         
         {/* Brand header */}
         <div className="text-center">
-          <Link to="/" className="inline-flex items-center gap-2 mb-3">
-            <div className="w-10 h-10 rounded-xl bg-lime-accent text-rmg-900 flex items-center justify-center font-black text-xl shadow-sm">
-              LR
-            </div>
-            <span className="font-extrabold text-2xl tracking-tight text-gray-900">LinkRMG</span>
-          </Link>
+          <div className="mb-4 inline-block">
+            <BrandLogo size="lg" theme="light" />
+          </div>
           <h2 className="text-2xl font-extrabold text-gray-900">
             Sign In to LinkRMG Ecosystem
           </h2>

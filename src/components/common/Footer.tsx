@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Shield, Sparkles, MapPin, Mail, Phone, ExternalLink } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 
 export const Footer: React.FC = () => {
   return (
@@ -10,15 +11,7 @@ export const Footer: React.FC = () => {
           
           {/* Brand Column */}
           <div className="lg:col-span-2 space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="w-10 h-10 rounded-xl bg-lime-accent text-rmg-900 flex items-center justify-center font-black text-xl">
-                LR
-              </div>
-              <div>
-                <span className="font-extrabold text-2xl tracking-tight text-white">LinkRMG</span>
-                <span className="ml-2 text-xs bg-rmg-800 text-lime-accent px-2 py-0.5 rounded font-mono font-bold">Ecosystem</span>
-              </div>
-            </div>
+            <BrandLogo size="md" theme="dark" />
 
             <p className="text-sm text-gray-400 max-w-sm leading-relaxed">
               Bangladesh’s digital Ready-Made Garments (RMG) ecosystem platform. Connecting verified apparel manufacturers, global buyers, raw material suppliers, and industry professionals.

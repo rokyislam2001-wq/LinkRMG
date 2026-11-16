@@ -19,6 +19,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { UserRole } from '../../types';
+import { BrandLogo } from './BrandLogo';
 
 export const Navbar: React.FC = () => {
   const { currentUser, role, switchRole, logout } = useAuth();
@@ -98,18 +99,7 @@ export const Navbar: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-18">
           {/* Brand Logo */}
-          <Link to="/" className="flex items-center gap-2.5 group">
-            <div className="w-10 h-10 rounded-xl bg-lime-accent text-rmg-900 flex items-center justify-center font-black text-xl shadow-sm group-hover:scale-105 transition-transform">
-              LR
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5 leading-none">
-                <span className="font-extrabold text-xl tracking-tight text-white">LinkRMG</span>
-                <span className="text-[10px] bg-rmg-800 text-lime-accent px-1.5 py-0.5 rounded font-mono font-bold">Platform</span>
-              </div>
-              <p className="text-[10.5px] text-rmg-200 font-medium tracking-tight mt-0.5">Connecting Bangladesh's RMG Ecosystem</p>
-            </div>
-          </Link>
+          <BrandLogo size="md" theme="dark" />
 
           {/* Desktop Navlinks */}
           <nav className="hidden lg:flex items-center gap-6 text-sm font-medium text-rmg-100">

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { UserRole } from '../../types';
 import { UserPlus, Building2, Globe2, Layers, Briefcase, Check } from 'lucide-react';
+import { BrandLogo } from '../../components/common/BrandLogo';
 
 export const RegisterPage: React.FC = () => {
   const { register } = useAuth();
@@ -65,12 +66,9 @@ export const RegisterPage: React.FC = () => {
       <div className="max-w-2xl w-full space-y-8">
         
         <div className="text-center">
-          <Link to="/" className="inline-flex items-center gap-2 mb-3">
-            <div className="w-10 h-10 rounded-xl bg-lime-accent text-rmg-900 flex items-center justify-center font-black text-xl shadow-sm">
-              LR
-            </div>
-            <span className="font-extrabold text-2xl tracking-tight text-gray-900">LinkRMG</span>
-          </Link>
+          <div className="mb-4 inline-block">
+            <BrandLogo size="lg" theme="light" />
+          </div>
           <h2 className="text-2xl font-extrabold text-gray-900">
             Join Bangladesh's RMG Ecosystem
           </h2>
