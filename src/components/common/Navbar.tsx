@@ -10,11 +10,9 @@ import {
   X, 
   TrendingUp, 
   ShieldCheck, 
-  Check, 
   Scale, 
   LogOut,
-  ChevronDown,
-  Sparkles
+  ChevronDown
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
@@ -22,7 +20,7 @@ import { UserRole } from '../../types';
 import { BrandLogo } from './BrandLogo';
 
 export const Navbar: React.FC = () => {
-  const { currentUser, role, switchRole, logout } = useAuth();
+  const { currentUser, role, logout } = useAuth();
   const { notifications, markNotificationRead, compareFactoryIds } = useData();
   const location = useLocation();
 
@@ -56,45 +54,8 @@ export const Navbar: React.FC = () => {
     }
   };
 
-  const rolesList: { id: UserRole; label: string; desc: string }[] = [
-    { id: 'buyer', label: 'Buyer / Importer', desc: 'Sophie Miller (Nordic Apparel)' },
-    { id: 'factory', label: 'Factory Owner', desc: 'Zahid Rahman (GreenThread)' },
-    { id: 'supplier', label: 'Supplier / Vendor', desc: 'Alamgir (Bengal Fasteners)' },
-    { id: 'professional', label: 'RMG Professional', desc: 'Tanvir Ahmed (Merchandiser)' },
-    { id: 'admin', label: 'Platform Admin', desc: 'Kamal Hossain (Full Control)' },
-  ];
-
   return (
     <header className="sticky top-0 z-40 bg-rmg-900 text-white shadow-md border-b border-rmg-800">
-      {/* Top micro bar for quick demo role switching */}
-      <div className="bg-rmg-950/80 px-4 py-1.5 text-xs border-b border-rmg-800/60 hidden sm:flex items-center justify-between">
-        <div className="flex items-center gap-2 text-rmg-200">
-          <span className="inline-flex items-center gap-1 font-semibold text-lime-accent">
-            <Sparkles className="w-3.5 h-3.5" />
-            Active Role:
-          </span>
-          <span className="font-bold text-white uppercase tracking-wider">{role}</span>
-          <span className="text-rmg-400">({currentUser?.fullName} — {currentUser?.companyName})</span>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <span className="text-gray-400 mr-1">Switch persona:</span>
-          {rolesList.map(r => (
-            <button
-              key={r.id}
-              onClick={() => switchRole(r.id)}
-              className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
-                role === r.id 
-                  ? 'bg-lime-accent text-rmg-950 font-bold' 
-                  : 'bg-rmg-800/80 text-rmg-200 hover:bg-rmg-700 hover:text-white'
-              }`}
-            >
-              {r.id.charAt(0).toUpperCase() + r.id.slice(1)}
-            </button>
-          ))}
-        </div>
-      </div>
-
       {/* Main Navbar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-18">
@@ -304,26 +265,6 @@ export const Navbar: React.FC = () => {
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="lg:hidden bg-rmg-900 border-t border-rmg-800 px-4 pt-3 pb-6 space-y-3">
-          <div className="p-3 bg-rmg-950 rounded-xl">
-            <div className="text-xs text-rmg-300 font-medium mb-1">Switch Persona:</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {rolesList.map(r => (
-                <button
-                  key={r.id}
-                  onClick={() => {
-                    switchRole(r.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`px-2 py-1.5 rounded text-xs text-left font-medium ${
-                    role === r.id ? 'bg-lime-accent text-rmg-950 font-bold' : 'bg-rmg-800 text-rmg-200'
-                  }`}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
           <div className="space-y-1">
             <Link
               to="/factories"
