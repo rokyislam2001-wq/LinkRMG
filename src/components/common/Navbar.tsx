@@ -12,7 +12,9 @@ import {
   ShieldCheck, 
   Scale, 
   LogOut,
-  ChevronDown
+  ChevronDown,
+  UserPlus,
+  LogIn
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
@@ -182,71 +184,99 @@ export const Navbar: React.FC = () => {
               )}
             </div>
 
-            {/* Dashboard Button */}
-            <Link
-              to={getDashboardPath(role)}
-              className="bg-rmg-800 hover:bg-rmg-700 text-white font-semibold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 border border-rmg-700 transition-colors shadow-sm"
-            >
-              <ShieldCheck className="w-4 h-4 text-lime-accent" />
-              <span>{getDashboardLabel(role)}</span>
-            </Link>
+            {/* Dashboard Button or Sign In / Sign Up */}
+            {currentUser ? (
+              <>
+                <Link
+                  to={getDashboardPath(role)}
+                  className="bg-rmg-800 hover:bg-rmg-700 text-white font-semibold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 border border-rmg-700 transition-colors shadow-sm"
+                >
+                  <ShieldCheck className="w-4 h-4 text-lime-accent" />
+                  <span>{getDashboardLabel(role)}</span>
+                </Link>
 
-            {/* Role dropdown for profile */}
-            <div className="relative">
-              <button
-                onClick={() => setRoleSwitcherOpen(!roleSwitcherOpen)}
-                className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-rmg-800 transition-colors text-xs text-left"
-              >
-                <img 
-                  src={currentUser?.avatarUrl || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80"} 
-                  alt="avatar" 
-                  className="w-8 h-8 rounded-full object-cover border border-rmg-600"
-                />
-                <ChevronDown className="w-3.5 h-3.5 text-rmg-300" />
-              </button>
+                {/* Role dropdown for profile */}
+                <div className="relative">
+                  <button
+                    onClick={() => setRoleSwitcherOpen(!roleSwitcherOpen)}
+                    className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-rmg-800 transition-colors text-xs text-left"
+                  >
+                    <img
+                      src={currentUser.avatarUrl || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80"}
+                      alt="avatar"
+                      className="w-8 h-8 rounded-full object-cover border border-rmg-600"
+                    />
+                    <ChevronDown className="w-3.5 h-3.5 text-rmg-300" />
+                  </button>
 
-              {roleSwitcherOpen && (
-                <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-2xl border border-gray-100 text-gray-900 py-2 z-50">
-                  <div className="px-4 py-2 border-b border-gray-100">
-                    <div className="font-bold text-sm text-gray-900">{currentUser?.fullName}</div>
-                    <div className="text-xs text-gray-500 truncate">{currentUser?.email}</div>
-                    <div className="mt-1 inline-block text-[11px] font-semibold bg-rmg-100 text-rmg-800 px-2 py-0.5 rounded uppercase">
-                      {role}
+                  {roleSwitcherOpen && (
+                    <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-2xl border border-gray-100 text-gray-900 py-2 z-50">
+                      <div className="px-4 py-2 border-b border-gray-100">
+                        <div className="font-bold text-sm text-gray-900">{currentUser.fullName}</div>
+                        <div className="text-xs text-gray-500 truncate">{currentUser.email}</div>
+                        <div className="mt-1 inline-block text-[11px] font-semibold bg-rmg-100 text-rmg-800 px-2 py-0.5 rounded uppercase">
+                          {role}
+                        </div>
+                      </div>
+
+                      <div className="py-1">
+                        <Link
+                          to={getDashboardPath(role)}
+                          onClick={() => setRoleSwitcherOpen(false)}
+                          className="block px-4 py-2 text-xs text-gray-700 hover:bg-gray-100 font-medium"
+                        >
+                          Open Dashboard
+                        </Link>
+                        <Link
+                          to="/signup"
+                          onClick={() => setRoleSwitcherOpen(false)}
+                          className="block px-4 py-2 text-xs text-rmg-800 hover:bg-gray-100 font-semibold"
+                        >
+                          Create New Account
+                        </Link>
+                        <Link
+                          to="/login"
+                          onClick={() => setRoleSwitcherOpen(false)}
+                          className="block px-4 py-2 text-xs text-gray-700 hover:bg-gray-100 font-medium"
+                        >
+                          Sign in with another account
+                        </Link>
+                      </div>
+
+                      <div className="border-t border-gray-100 pt-1">
+                        <button
+                          onClick={() => {
+                            logout();
+                            setRoleSwitcherOpen(false);
+                          }}
+                          className="w-full text-left px-4 py-2 text-xs text-rose-600 hover:bg-rose-50 font-semibold flex items-center gap-1.5"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          Sign Out
+                        </button>
+                      </div>
                     </div>
-                  </div>
-
-                  <div className="py-1">
-                    <Link
-                      to={getDashboardPath(role)}
-                      onClick={() => setRoleSwitcherOpen(false)}
-                      className="block px-4 py-2 text-xs text-gray-700 hover:bg-gray-100 font-medium"
-                    >
-                      Open Dashboard
-                    </Link>
-                    <Link
-                      to="/login"
-                      onClick={() => setRoleSwitcherOpen(false)}
-                      className="block px-4 py-2 text-xs text-gray-700 hover:bg-gray-100 font-medium"
-                    >
-                      Sign in with another account
-                    </Link>
-                  </div>
-
-                  <div className="border-t border-gray-100 pt-1">
-                    <button
-                      onClick={() => {
-                        logout();
-                        setRoleSwitcherOpen(false);
-                      }}
-                      className="w-full text-left px-4 py-2 text-xs text-rose-600 hover:bg-rose-50 font-semibold flex items-center gap-1.5"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      Sign Out
-                    </button>
-                  </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2">
+                <Link
+                  to="/login"
+                  className="text-rmg-100 hover:text-white font-semibold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 hover:bg-rmg-800 transition-colors"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>Sign In</span>
+                </Link>
+                <Link
+                  to="/signup"
+                  className="bg-lime-accent hover:bg-lime-300 text-rmg-950 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 transition-colors shadow-sm"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Sign Up</span>
+                </Link>
+              </div>
+            )}
           </div>
 
           {/* Mobile hamburger button */}
@@ -309,13 +339,41 @@ export const Navbar: React.FC = () => {
           </div>
 
           <div className="pt-2 border-t border-rmg-800 flex flex-col gap-2">
-            <Link
-              to={getDashboardPath(role)}
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full text-center bg-lime-accent text-rmg-950 font-bold py-2.5 rounded-xl text-sm"
-            >
-              Go to {getDashboardLabel(role)}
-            </Link>
+            {currentUser ? (
+              <>
+                <Link
+                  to={getDashboardPath(role)}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-center bg-lime-accent text-rmg-950 font-bold py-2.5 rounded-xl text-sm"
+                >
+                  Go to {getDashboardLabel(role)}
+                </Link>
+                <Link
+                  to="/signup"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-center bg-rmg-800 text-white font-semibold py-2 rounded-xl text-xs border border-rmg-700"
+                >
+                  Create New Account
+                </Link>
+              </>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                <Link
+                  to="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="text-center bg-rmg-800 text-white font-semibold py-2.5 rounded-xl text-xs border border-rmg-700"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  to="/signup"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="text-center bg-lime-accent text-rmg-950 font-bold py-2.5 rounded-xl text-xs"
+                >
+                  Sign Up
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       )}

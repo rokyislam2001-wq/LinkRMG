@@ -9,7 +9,7 @@ import { formatDate } from '../../lib/utils';
 
 export const SupplierDashboard: React.FC = () => {
   const { currentUser } = useAuth();
-  const { suppliers, addSupplier, inquiries, updateInquiryStatus } = useData();
+  const { suppliers, addSupplierProduct, inquiries, updateInquiryStatus } = useData();
 
   // Find supplier owned by user or fallback
   const mySupplier = suppliers.find(s => s.ownerId === (currentUser?.id || 'user-supplier-1')) || suppliers[0];
@@ -27,18 +27,14 @@ export const SupplierDashboard: React.FC = () => {
     e.preventDefault();
     if (!productName || !mySupplier) return;
 
-    const newProd: SupplierProduct = {
-      id: `sp-${Date.now()}`,
-      supplierId: mySupplier.id,
+    addSupplierProduct(mySupplier.id, {
       productName,
       category: mySupplier.category,
       description: productDesc,
       minimumOrderQuantity: moq,
       unit,
       leadTime
-    };
-
-    mySupplier.products.push(newProd);
+    });
     setIsAddProductOpen(false);
     setProductName('');
     setProductDesc('');
