@@ -10,7 +10,8 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('password123');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const demoAccounts: { role: UserRole; name: string; email: string; company: string; icon: any; path: string }[] = [
@@ -58,9 +59,14 @@ export const LoginPage: React.FC = () => {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     setLoading(true);
-    await login(email);
+    const result = await login(email, password);
     setLoading(false);
+    if (!result.ok) {
+      setError(result.error || 'Unable to sign in.');
+      return;
+    }
     navigate('/');
   };
 
@@ -125,6 +131,12 @@ export const LoginPage: React.FC = () => {
 
         {/* Standard Email Login Form */}
         <form onSubmit={handleLogin} className="bg-white p-6 sm:p-8 rounded-3xl border border-gray-200 shadow-sm space-y-4 text-xs">
+          {error && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+              {error}
+            </div>
+          )}
+
           <div>
             <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">
               Work Email Address
@@ -163,8 +175,8 @@ export const LoginPage: React.FC = () => {
 
           <div className="text-center pt-2 text-xs text-gray-500">
             Don't have an account?{' '}
-            <Link to="/register" className="font-bold text-rmg-800 hover:underline">
-              Register your business
+            <Link to="/signup" className="font-bold text-rmg-800 hover:underline">
+              Create an account
             </Link>
           </div>
         </form>
