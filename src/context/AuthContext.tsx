@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { UserProfile, UserRole } from '../types';
+import { AccountStatus, AuditLog, UserProfile, UserRole } from '../types';
 import { StorageRepository } from '../lib/storage';
 import { ApiClient } from '../lib/api';
 
@@ -12,14 +12,23 @@ export interface RegisterPayload extends Partial<UserProfile> {
   password?: string;
 }
 
+export interface UpdateProfileResult extends AuthResult {
+  auditLog?: AuditLog | null;
+}
+
 interface AuthContextType {
   currentUser: UserProfile | null;
+  profiles: UserProfile[];
   role: UserRole;
   isAuthenticated: boolean;
   login: (email: string, password?: string, role?: UserRole) => Promise<AuthResult>;
   register: (profileData: RegisterPayload) => Promise<AuthResult>;
   logout: () => void;
   switchRole: (role: UserRole) => void;
+  updateUserProfile: (
+    profileId: string,
+    updates: { role?: UserRole; accountStatus?: AccountStatus }
+  ) => Promise<UpdateProfileResult>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -87,6 +96,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         found = cached.find((p) => p.role === targetRole);
       }
       if (found) {
+        if (found.accountStatus === 'suspended') {
+          return { ok: false, error: 'Your account has been suspended by an administrator.' };
+        }
         setCurrentUser(found);
         return { ok: true };
       }
@@ -171,16 +183,63 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ApiClient.upsertProfile(dummy).catch(() => {});
   };
 
+  const updateUserProfile = async (
+    profileId: string,
+    updates: { role?: UserRole; accountStatus?: AccountStatus }
+  ): Promise<UpdateProfileResult> => {
+    const actor = { id: currentUser?.id || 'user-admin-1', fullName: currentUser?.fullName || 'Administrator' };
+    try {
+      const { profile, auditLog } = await ApiClient.updateProfileAdmin(profileId, updates, actor);
+      const updated = profiles.map((p) => (p.id === profileId ? profile : p));
+      setProfiles(updated);
+      StorageRepository.saveProfiles(updated);
+      if (currentUser?.id === profileId) {
+        setCurrentUser(profile);
+      }
+      return { ok: true, auditLog };
+    } catch (err: any) {
+      if (typeof err?.status === 'number') {
+        return { ok: false, error: err.message || 'Unable to update user profile.' };
+      }
+
+      // Offline fallback
+      const target = profiles.find((p) => p.id === profileId);
+      if (!target) return { ok: false, error: 'User profile not found.' };
+      const updatedProfile: UserProfile = {
+        ...target,
+        role: updates.role ?? target.role,
+        accountStatus: updates.accountStatus ?? target.accountStatus,
+      };
+      const updated = profiles.map((p) => (p.id === profileId ? updatedProfile : p));
+      setProfiles(updated);
+      StorageRepository.saveProfiles(updated);
+      if (currentUser?.id === profileId) {
+        setCurrentUser(updatedProfile);
+      }
+      const fallbackLog = StorageRepository.addAuditLog({
+        actorId: actor.id,
+        actorName: actor.fullName,
+        action: `User Account Updated (${target.fullName})`,
+        entityType: 'user',
+        entityId: profileId,
+        details: `${target.email} updated.`,
+      });
+      return { ok: true, auditLog: fallbackLog };
+    }
+  };
+
   return (
     <AuthContext.Provider
       value={{
         currentUser,
+        profiles,
         role: currentUser?.role || 'buyer',
         isAuthenticated: !!currentUser,
         login,
         register,
         logout,
         switchRole,
+        updateUserProfile,
       }}
     >
       {children}

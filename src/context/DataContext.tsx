@@ -40,10 +40,11 @@ interface DataContextType {
   // Supplier actions
   addSupplier: (supplier: Omit<Supplier, 'id' | 'createdAt'>) => Supplier;
   addSupplierProduct: (supplierId: string, product: Omit<SupplierProduct, 'id' | 'supplierId'>) => SupplierProduct;
-  updateSupplierVerification: (supplierId: string, status: VerificationStatus) => void;
+  updateSupplierVerification: (supplierId: string, status: VerificationStatus, auditNote?: string) => void;
 
   // RFQ actions
   submitRFQ: (rfq: Omit<BuyerRequest, 'id' | 'createdAt' | 'quotationCount'>) => BuyerRequest;
+  updateRfqStatus: (rfqId: string, status: BuyerRequest['status']) => void;
   submitQuotation: (quote: Omit<Quotation, 'id' | 'createdAt' | 'status'>) => Quotation;
   updateQuotationStatus: (quoteId: string, status: Quotation['status']) => void;
 
@@ -58,12 +59,14 @@ interface DataContextType {
 
   // Jobs
   postJob: (job: Omit<Job, 'id' | 'createdAt' | 'status'>) => Job;
+  updateJobStatus: (jobId: string, status: Job['status']) => void;
   applyForJob: (application: Omit<JobApplication, 'id' | 'createdAt' | 'status'>) => JobApplication;
 
   // Notifications
   markNotificationRead: (notificationId: string) => void;
 
   // Admin / Reset
+  appendAuditLog: (log: AuditLog) => void;
   resetToInitialData: () => void;
 }
 
@@ -304,15 +307,74 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return newProd;
   };
 
-  const updateSupplierVerification = (supplierId: string, status: VerificationStatus) => {
+  const updateSupplierVerification = (supplierId: string, status: VerificationStatus, auditNote?: string) => {
+    const target = suppliers.find((s) => s.id === supplierId);
+    if (!target) return;
+
     const updated = suppliers.map((s) =>
       s.id === supplierId ? { ...s, verificationStatus: status } : s
     );
     saveAllSuppliers(updated);
-    ApiClient.updateSupplierVerification(supplierId, status).catch(() => {});
+
+    const actor = { id: currentUser?.id || 'user-admin-1', fullName: currentUser?.fullName || 'Administrator' };
+    ApiClient.updateSupplierVerification(supplierId, status, auditNote, actor)
+      .then(({ auditLog, notification }) => {
+        setAuditLogs((prev) => [auditLog, ...prev]);
+        if (notification) {
+          saveAllNotifications([notification, ...notifications]);
+        }
+      })
+      .catch(() => {
+        const log = StorageRepository.addAuditLog({
+          actorId: actor.id,
+          actorName: actor.fullName,
+          action: `Supplier Verification Status Changed to: ${status.toUpperCase()}`,
+          entityType: 'supplier',
+          entityId: supplierId,
+          details: auditNote || `Status updated for ${target.companyName}.`,
+        });
+        setAuditLogs((prev) => [log, ...prev]);
+
+        if (target.ownerId) {
+          const notif: NotificationItem = {
+            id: `notif-${Date.now()}`,
+            userId: target.ownerId,
+            title: `Supplier Verification Update: ${status}`,
+            message: `Your supplier profile "${target.companyName}" has been marked as ${status}.${auditNote ? ` Note: ${auditNote}` : ''}`,
+            notificationType: 'verification',
+            linkUrl: '/dashboard/supplier',
+            createdAt: new Date().toISOString(),
+          };
+          saveAllNotifications([notif, ...notifications]);
+        }
+      });
   };
 
   // RFQ Handlers
+  const updateRfqStatus = (rfqId: string, status: BuyerRequest['status']) => {
+    const target = buyerRequests.find((r) => r.id === rfqId);
+    if (!target) return;
+
+    const updated = buyerRequests.map((r) => (r.id === rfqId ? { ...r, status } : r));
+    saveAllRFQs(updated);
+
+    const actor = { id: currentUser?.id || 'user-admin-1', fullName: currentUser?.fullName || 'Administrator' };
+    ApiClient.updateRfqStatus(rfqId, status, actor)
+      .then(({ auditLog }) => {
+        if (auditLog) setAuditLogs((prev) => [auditLog, ...prev]);
+      })
+      .catch(() => {
+        const log = StorageRepository.addAuditLog({
+          actorId: actor.id,
+          actorName: actor.fullName,
+          action: `RFQ Status Changed to: ${status.toUpperCase()}`,
+          entityType: 'rfq',
+          entityId: rfqId,
+          details: `${target.productType} (${target.buyerCompany}) marked as ${status}.`,
+        });
+        setAuditLogs((prev) => [log, ...prev]);
+      });
+  };
   const submitRFQ = (rfqData: Omit<BuyerRequest, 'id' | 'createdAt' | 'quotationCount'>): BuyerRequest => {
     const newRfq: BuyerRequest = {
       ...rfqData,
@@ -474,6 +536,35 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return newJob;
   };
 
+  const updateJobStatus = (jobId: string, status: Job['status']) => {
+    const target = jobs.find((j) => j.id === jobId);
+    if (!target) return;
+
+    const updated = jobs.map((j) => (j.id === jobId ? { ...j, status } : j));
+    saveAllJobs(updated);
+
+    const actor = { id: currentUser?.id || 'user-admin-1', fullName: currentUser?.fullName || 'Administrator' };
+    ApiClient.updateJobStatus(jobId, status, actor)
+      .then(({ auditLog }) => {
+        if (auditLog) setAuditLogs((prev) => [auditLog, ...prev]);
+      })
+      .catch(() => {
+        const log = StorageRepository.addAuditLog({
+          actorId: actor.id,
+          actorName: actor.fullName,
+          action: `Job Listing Status Changed to: ${status.toUpperCase()}`,
+          entityType: 'job',
+          entityId: jobId,
+          details: `${target.title} (${target.companyName}) marked as ${status}.`,
+        });
+        setAuditLogs((prev) => [log, ...prev]);
+      });
+  };
+
+  const appendAuditLog = (log: AuditLog) => {
+    setAuditLogs((prev) => [log, ...prev]);
+  };
+
   const applyForJob = (data: Omit<JobApplication, 'id' | 'createdAt' | 'status'>): JobApplication => {
     const newApp: JobApplication = {
       ...data,
@@ -570,6 +661,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         addSupplierProduct,
         updateSupplierVerification,
         submitRFQ,
+        updateRfqStatus,
         submitQuotation,
         updateQuotationStatus,
         sendInquiry,
@@ -578,8 +670,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         toggleCompareFactory,
         clearComparison,
         postJob,
+        updateJobStatus,
         applyForJob,
         markNotificationRead,
+        appendAuditLog,
         resetToInitialData,
       }}
     >

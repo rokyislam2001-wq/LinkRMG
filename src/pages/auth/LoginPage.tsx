@@ -45,7 +45,7 @@ export const LoginPage: React.FC = () => {
       email: 'admin@linkrmg.com',
       company: 'LinkRMG Platform Admin',
       icon: ShieldCheck,
-      path: '/dashboard/admin'
+      path: '/admin'
     },
     {
       role: 'professional',

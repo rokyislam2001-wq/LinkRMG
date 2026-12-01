@@ -9,6 +9,7 @@ import {
   signupProfile,
   authenticateProfile,
   upsertProfile,
+  updateProfileAdmin,
   createFactory,
   updateFactory,
   updateFactoryVerification,
@@ -16,6 +17,7 @@ import {
   addSupplierProduct,
   updateSupplierVerification,
   createRfq,
+  updateRfqStatus,
   createQuotation,
   updateQuotationStatus,
   createInquiry,
@@ -23,6 +25,7 @@ import {
   getSavedFactoryIds,
   toggleSavedFactory,
   createJob,
+  updateJobStatus,
   createJobApplication,
   markNotificationRead,
   resetDatabase,
@@ -151,6 +154,19 @@ export function createApiServer({ dbPath, serveStatic = false } = {}) {
         return;
       }
 
+      const profilePatchMatch = pathname.match(/^\/api\/profiles\/([^/]+)$/);
+      if (profilePatchMatch && req.method === 'PATCH') {
+        const profileId = decodeURIComponent(profilePatchMatch[1]);
+        const body = await readBody(req);
+        const result = updateProfileAdmin(db, profileId, body, body.actor);
+        if (result.error) {
+          sendJson(res, result.status, { error: result.error });
+          return;
+        }
+        sendJson(res, 200, { profile: result.profile, auditLog: result.auditLog });
+        return;
+      }
+
       if (pathname === '/api/factories' && req.method === 'POST') {
         const body = await readBody(req);
         const { actor, ...factory } = body;
@@ -197,14 +213,35 @@ export function createApiServer({ dbPath, serveStatic = false } = {}) {
       if (supplierVerificationMatch && req.method === 'PATCH') {
         const supplierId = decodeURIComponent(supplierVerificationMatch[1]);
         const body = await readBody(req);
-        updateSupplierVerification(db, supplierId, body.status);
-        sendJson(res, 200, { id: supplierId, status: body.status });
+        const result = updateSupplierVerification(db, supplierId, body.status, body.auditNote, body.actor);
+        if (!result) {
+          sendJson(res, 404, { error: 'Supplier not found' });
+          return;
+        }
+        sendJson(res, 200, result);
         return;
       }
 
       if (pathname === '/api/rfqs' && req.method === 'POST') {
         const body = await readBody(req);
         sendJson(res, 201, createRfq(db, body));
+        return;
+      }
+
+      const rfqPatchMatch = pathname.match(/^\/api\/rfqs\/([^/]+)$/);
+      if (rfqPatchMatch && req.method === 'PATCH') {
+        const rfqId = decodeURIComponent(rfqPatchMatch[1]);
+        const body = await readBody(req);
+        const result = updateRfqStatus(db, rfqId, body.status, body.actor);
+        if (!result) {
+          sendJson(res, 404, { error: 'RFQ not found' });
+          return;
+        }
+        if (result.error) {
+          sendJson(res, result.status, { error: result.error });
+          return;
+        }
+        sendJson(res, 200, result);
         return;
       }
 
@@ -257,6 +294,23 @@ export function createApiServer({ dbPath, serveStatic = false } = {}) {
       if (pathname === '/api/jobs' && req.method === 'POST') {
         const body = await readBody(req);
         sendJson(res, 201, createJob(db, body));
+        return;
+      }
+
+      const jobPatchMatch = pathname.match(/^\/api\/jobs\/([^/]+)$/);
+      if (jobPatchMatch && req.method === 'PATCH') {
+        const jobId = decodeURIComponent(jobPatchMatch[1]);
+        const body = await readBody(req);
+        const result = updateJobStatus(db, jobId, body.status, body.actor);
+        if (!result) {
+          sendJson(res, 404, { error: 'Job not found' });
+          return;
+        }
+        if (result.error) {
+          sendJson(res, result.status, { error: result.error });
+          return;
+        }
+        sendJson(res, 200, result);
         return;
       }
 

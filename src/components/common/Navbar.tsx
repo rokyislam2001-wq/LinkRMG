@@ -39,7 +39,7 @@ export const Navbar: React.FC = () => {
       case 'factory': return '/dashboard/factory';
       case 'buyer': return '/dashboard/buyer';
       case 'supplier': return '/dashboard/supplier';
-      case 'admin': return '/dashboard/admin';
+      case 'admin': return '/admin';
       case 'professional': return '/jobs';
       default: return '/dashboard/buyer';
     }

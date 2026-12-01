@@ -91,6 +91,19 @@ export const ApiClient = {
       body: JSON.stringify(profile),
     }),
 
+  updateProfileAdmin: (
+    profileId: string,
+    updates: { role?: UserProfile['role']; accountStatus?: UserProfile['accountStatus'] },
+    actor?: { id?: string; fullName?: string }
+  ) =>
+    request<{ profile: UserProfile; auditLog: AuditLog | null }>(
+      `/api/profiles/${encodeURIComponent(profileId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ ...updates, actor }),
+      }
+    ),
+
   createFactory: (factory: Factory, actor?: { id?: string; fullName?: string }) =>
     request<{ factory: Factory; auditLog: AuditLog }>('/api/factories', {
       method: 'POST',
@@ -129,12 +142,17 @@ export const ApiClient = {
       body: JSON.stringify(product),
     }),
 
-  updateSupplierVerification: (supplierId: string, status: VerificationStatus) =>
-    request<{ id: string; status: VerificationStatus }>(
+  updateSupplierVerification: (
+    supplierId: string,
+    status: VerificationStatus,
+    auditNote?: string,
+    actor?: { id?: string; fullName?: string }
+  ) =>
+    request<{ id: string; status: VerificationStatus; auditLog: AuditLog; notification: NotificationItem | null }>(
       `/api/suppliers/${encodeURIComponent(supplierId)}/verification`,
       {
         method: 'PATCH',
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, auditNote, actor }),
       }
     ),
 
@@ -143,6 +161,19 @@ export const ApiClient = {
       method: 'POST',
       body: JSON.stringify(rfq),
     }),
+
+  updateRfqStatus: (
+    rfqId: string,
+    status: BuyerRequest['status'],
+    actor?: { id?: string; fullName?: string }
+  ) =>
+    request<{ id: string; status: BuyerRequest['status']; auditLog: AuditLog }>(
+      `/api/rfqs/${encodeURIComponent(rfqId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status, actor }),
+      }
+    ),
 
   createQuotation: (quotation: Quotation) =>
     request<{ quotation: Quotation; notification: NotificationItem | null }>('/api/quotations', {
@@ -182,6 +213,19 @@ export const ApiClient = {
       method: 'POST',
       body: JSON.stringify(job),
     }),
+
+  updateJobStatus: (
+    jobId: string,
+    status: Job['status'],
+    actor?: { id?: string; fullName?: string }
+  ) =>
+    request<{ id: string; status: Job['status']; auditLog: AuditLog }>(
+      `/api/jobs/${encodeURIComponent(jobId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status, actor }),
+      }
+    ),
 
   createJobApplication: (application: JobApplication) =>
     request<{ application: JobApplication; notification: NotificationItem | null }>('/api/applications', {

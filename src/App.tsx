@@ -16,7 +16,7 @@ import { RegisterPage } from './pages/auth/RegisterPage';
 import { BuyerDashboard } from './pages/dashboard/BuyerDashboard';
 import { FactoryDashboard } from './pages/dashboard/FactoryDashboard';
 import { SupplierDashboard } from './pages/dashboard/SupplierDashboard';
-import { AdminDashboard } from './pages/dashboard/AdminDashboard';
+import { AdminPage } from './pages/AdminPage';
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -44,11 +44,12 @@ export const App: React.FC = () => {
           <Route path="/signup" element={<RegisterPage />} />
           <Route path="/register" element={<RegisterPage />} />
           
-          {/* Dashboards */}
+          {/* Dashboards & Admin */}
+          <Route path="/admin" element={<AdminPage />} />
           <Route path="/dashboard/buyer" element={<BuyerDashboard />} />
           <Route path="/dashboard/factory" element={<FactoryDashboard />} />
           <Route path="/dashboard/supplier" element={<SupplierDashboard />} />
-          <Route path="/dashboard/admin" element={<AdminDashboard />} />
+          <Route path="/dashboard/admin" element={<AdminPage />} />
 
           {/* Fallback */}
           <Route path="*" element={<HomePage />} />

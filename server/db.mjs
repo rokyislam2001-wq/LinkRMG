@@ -792,12 +792,65 @@ export function authenticateProfile(db, { email, password }) {
   if (!row) {
     return { error: 'No account found for that email. Please sign up first.', status: 401 };
   }
+  if (row.account_status === 'suspended') {
+    return { error: 'Your account has been suspended by an administrator.', status: 403 };
+  }
   if (row.password_hash) {
     if (!password || !verifyPassword(password, row.password_hash)) {
       return { error: 'Invalid email or password.', status: 401 };
     }
   }
   return { status: 200, user: mapProfile(row) };
+}
+
+export function updateProfileAdmin(db, profileId, updates = {}, actor = {}) {
+  const existing = db.prepare('SELECT * FROM profiles WHERE id = ?').get(profileId);
+  if (!existing) return { error: 'User profile not found.', status: 404 };
+
+  const allowedRoles = new Set(['factory', 'buyer', 'supplier', 'professional', 'admin']);
+  const allowedStatuses = new Set(['active', 'suspended', 'pending']);
+
+  const nextRole = updates.role !== undefined ? updates.role : existing.role;
+  const nextStatus = updates.accountStatus !== undefined ? updates.accountStatus : existing.account_status;
+
+  if (!allowedRoles.has(nextRole)) {
+    return { error: 'Invalid role specified.', status: 400 };
+  }
+  if (!allowedStatuses.has(nextStatus)) {
+    return { error: 'Invalid account status specified.', status: 400 };
+  }
+
+  const now = new Date().toISOString();
+  const changes = [];
+  if (nextRole !== existing.role) changes.push(`role: ${existing.role} -> ${nextRole}`);
+  if (nextStatus !== existing.account_status) changes.push(`status: ${existing.account_status} -> ${nextStatus}`);
+
+  let auditLog = null;
+  if (changes.length > 0) {
+    auditLog = {
+      id: `log-${Date.now()}`,
+      actorId: actor.id || 'user-admin-1',
+      actorName: actor.fullName || 'Administrator',
+      action: `User Account Updated (${existing.full_name})`,
+      entityType: 'user',
+      entityId: profileId,
+      details: `${existing.email} updated (${changes.join(', ')}).`,
+      createdAt: now,
+    };
+  }
+
+  runInTransaction(db, () => {
+    db.prepare('UPDATE profiles SET role = ?, account_status = ? WHERE id = ?').run(nextRole, nextStatus, profileId);
+    if (auditLog) {
+      db.prepare(`
+        INSERT INTO audit_logs (id, actor_id, actor_name, action, entity_type, entity_id, details, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(auditLog.id, auditLog.actorId, auditLog.actorName, auditLog.action, auditLog.entityType, auditLog.entityId, auditLog.details, auditLog.createdAt);
+    }
+  });
+
+  const updated = db.prepare('SELECT * FROM profiles WHERE id = ?').get(profileId);
+  return { status: 200, profile: mapProfile(updated), auditLog };
 }
 
 export function upsertProfile(db, profile) {
@@ -1069,8 +1122,81 @@ export function addSupplierProduct(db, supplierId, product) {
   return record;
 }
 
-export function updateSupplierVerification(db, supplierId, status) {
-  db.prepare('UPDATE suppliers SET verification_status = ? WHERE id = ?').run(status, supplierId);
+export function updateSupplierVerification(db, supplierId, status, auditNote, actor = {}) {
+  const target = db.prepare('SELECT id, company_name, owner_id FROM suppliers WHERE id = ?').get(supplierId);
+  if (!target) return null;
+
+  const now = new Date().toISOString();
+  const log = {
+    id: `log-${Date.now()}`,
+    actorId: actor.id || 'user-admin-1',
+    actorName: actor.fullName || 'Administrator',
+    action: `Supplier Verification Status Changed to: ${status.toUpperCase()}`,
+    entityType: 'supplier',
+    entityId: supplierId,
+    details: auditNote || `Status updated for ${target.company_name}.`,
+    createdAt: now,
+  };
+
+  let notification = null;
+  if (target.owner_id) {
+    notification = {
+      id: `notif-${Date.now()}`,
+      userId: target.owner_id,
+      title: `Supplier Verification Update: ${status}`,
+      message: `Your supplier profile "${target.company_name}" has been marked as ${status}.${auditNote ? ` Note: ${auditNote}` : ''}`,
+      notificationType: 'verification',
+      linkUrl: '/dashboard/supplier',
+      createdAt: now,
+    };
+  }
+
+  runInTransaction(db, () => {
+    db.prepare('UPDATE suppliers SET verification_status = ? WHERE id = ?').run(status, supplierId);
+    db.prepare(`
+      INSERT INTO audit_logs (id, actor_id, actor_name, action, entity_type, entity_id, details, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(log.id, log.actorId, log.actorName, log.action, log.entityType, log.entityId, log.details, log.createdAt);
+
+    if (notification) {
+      db.prepare(`
+        INSERT INTO notifications (id, user_id, title, message, notification_type, link_url, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(notification.id, notification.userId, notification.title, notification.message, notification.notificationType, notification.linkUrl, notification.createdAt);
+    }
+  });
+
+  return { id: supplierId, status, auditLog: log, notification };
+}
+
+export function updateRfqStatus(db, rfqId, status, actor = {}) {
+  const target = db.prepare('SELECT id, product_type, buyer_company FROM buyer_requests WHERE id = ?').get(rfqId);
+  if (!target) return null;
+
+  const allowed = new Set(['open', 'under_review', 'awarded', 'closed']);
+  if (!allowed.has(status)) return { error: 'Invalid RFQ status.', status: 400 };
+
+  const now = new Date().toISOString();
+  const auditLog = {
+    id: `log-${Date.now()}`,
+    actorId: actor.id || 'user-admin-1',
+    actorName: actor.fullName || 'Administrator',
+    action: `RFQ Status Changed to: ${status.toUpperCase()}`,
+    entityType: 'rfq',
+    entityId: rfqId,
+    details: `${target.product_type} (${target.buyer_company}) marked as ${status}.`,
+    createdAt: now,
+  };
+
+  runInTransaction(db, () => {
+    db.prepare('UPDATE buyer_requests SET status = ? WHERE id = ?').run(status, rfqId);
+    db.prepare(`
+      INSERT INTO audit_logs (id, actor_id, actor_name, action, entity_type, entity_id, details, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(auditLog.id, auditLog.actorId, auditLog.actorName, auditLog.action, auditLog.entityType, auditLog.entityId, auditLog.details, auditLog.createdAt);
+  });
+
+  return { id: rfqId, status, auditLog };
 }
 
 export function createRfq(db, rfq) {
@@ -1302,6 +1428,36 @@ export function createJob(db, job) {
     record.createdAt
   );
   return record;
+}
+
+export function updateJobStatus(db, jobId, status, actor = {}) {
+  const target = db.prepare('SELECT id, title, company_name FROM jobs WHERE id = ?').get(jobId);
+  if (!target) return null;
+
+  const allowed = new Set(['active', 'closed', 'draft']);
+  if (!allowed.has(status)) return { error: 'Invalid job status.', status: 400 };
+
+  const now = new Date().toISOString();
+  const auditLog = {
+    id: `log-${Date.now()}`,
+    actorId: actor.id || 'user-admin-1',
+    actorName: actor.fullName || 'Administrator',
+    action: `Job Listing Status Changed to: ${status.toUpperCase()}`,
+    entityType: 'job',
+    entityId: jobId,
+    details: `${target.title} (${target.company_name}) marked as ${status}.`,
+    createdAt: now,
+  };
+
+  runInTransaction(db, () => {
+    db.prepare('UPDATE jobs SET status = ? WHERE id = ?').run(status, jobId);
+    db.prepare(`
+      INSERT INTO audit_logs (id, actor_id, actor_name, action, entity_type, entity_id, details, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(auditLog.id, auditLog.actorId, auditLog.actorName, auditLog.action, auditLog.entityType, auditLog.entityId, auditLog.details, auditLog.createdAt);
+  });
+
+  return { id: jobId, status, auditLog };
 }
 
 export function createJobApplication(db, application) {
