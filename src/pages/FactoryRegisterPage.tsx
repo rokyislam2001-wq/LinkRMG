@@ -128,8 +128,15 @@ export const FactoryRegisterPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const { currentUser, role, switchRole } = useAuth();
+  const { currentUser, role, register, switchRole } = useAuth();
   const { factories, saveFactoryWizard } = useData();
+
+  const [ownerSetupName, setOwnerSetupName] = useState('');
+  const [ownerSetupEmail, setOwnerSetupEmail] = useState('');
+  const [ownerSetupPhone, setOwnerSetupPhone] = useState('');
+  const [ownerSetupPassword, setOwnerSetupPassword] = useState('');
+  const [ownerSetupError, setOwnerSetupError] = useState<string | null>(null);
+  const [ownerSetupLoading, setOwnerSetupLoading] = useState(false);
 
   const editId = paramId || searchParams.get('edit') || undefined;
   const existingFactory = useMemo(
@@ -399,32 +406,123 @@ export const FactoryRegisterPage: React.FC = () => {
     }
   };
 
+  const handleInlineFactoryAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOwnerSetupError(null);
+    if (ownerSetupPassword.length < 6) {
+      setOwnerSetupError('Password must be at least 6 characters.');
+      return;
+    }
+    setOwnerSetupLoading(true);
+    const res = await register({
+      fullName: ownerSetupName,
+      email: ownerSetupEmail,
+      phone: ownerSetupPhone,
+      password: ownerSetupPassword,
+      role: 'factory',
+    });
+    setOwnerSetupLoading(false);
+    if (!res.ok) {
+      setOwnerSetupError(res.error || 'Could not initialize factory owner session.');
+      return;
+    }
+    updateDraft({
+      authorizedPersonName: ownerSetupName,
+      contactEmail: ownerSetupEmail,
+      contactPhone: ownerSetupPhone,
+    });
+  };
+
   // RBAC Guard: only Factory Owners & Admins can register/edit factories
   if (role !== 'factory' && role !== 'admin') {
     return (
-      <div className="bg-surface-muted min-h-screen py-16 px-4 flex items-center justify-center">
-        <div className="max-w-lg w-full bg-white rounded-3xl p-8 border border-gray-200 shadow-sm text-center space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-rmg-900 text-lime-accent flex items-center justify-center mx-auto">
-            <Lock className="w-7 h-7" />
+      <div className="bg-surface-muted min-h-screen py-14 px-4 flex items-center justify-center">
+        <div className="max-w-xl w-full bg-white rounded-3xl p-8 border border-gray-200 shadow-sm space-y-6">
+          <div className="text-center space-y-2">
+            <div className="w-14 h-14 rounded-2xl bg-rmg-900 text-lime-accent flex items-center justify-center mx-auto">
+              <Building2 className="w-7 h-7" />
+            </div>
+            <h1 className="text-2xl font-extrabold text-gray-900">Factory Registration</h1>
+            <p className="text-xs text-gray-600 leading-relaxed max-w-md mx-auto">
+              Set up your factory representative credentials below to launch the 7-step Factory Registration Wizard, or continue with a demo factory owner account.
+            </p>
           </div>
-          <h1 className="text-xl font-extrabold text-gray-900">Factory Owner Account Required</h1>
-          <p className="text-xs text-gray-600 leading-relaxed">
-            You are currently signed in with the <strong className="uppercase">{role}</strong> role. Only registered Factory Owners or Platform Administrators can create or edit factory profiles.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+
+          {ownerSetupError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+              {ownerSetupError}
+            </div>
+          )}
+
+          <form onSubmit={handleInlineFactoryAccount} className="space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Authorized Person Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={ownerSetupName}
+                  onChange={(e) => setOwnerSetupName(e.target.value)}
+                  placeholder="e.g. Zahid Rahman"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Business Email *</label>
+                <input
+                  type="email"
+                  required
+                  value={ownerSetupEmail}
+                  onChange={(e) => setOwnerSetupEmail(e.target.value)}
+                  placeholder="owner@factory.com.bd"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Contact Number *</label>
+                <input
+                  type="tel"
+                  required
+                  value={ownerSetupPhone}
+                  onChange={(e) => setOwnerSetupPhone(e.target.value)}
+                  placeholder="+880 1819-000000"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 mb-1">Portal Password *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={ownerSetupPassword}
+                  onChange={(e) => setOwnerSetupPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={ownerSetupLoading}
+              className="w-full py-3 rounded-xl bg-rmg-900 hover:bg-rmg-800 text-white font-bold flex items-center justify-center gap-2 shadow-sm"
+            >
+              <span>{ownerSetupLoading ? 'Starting Factory Registration...' : 'Continue to Factory Registration Wizard →'}</span>
+            </button>
+          </form>
+
+          <div className="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-3 text-xs">
             <button
               type="button"
               onClick={() => switchRole('factory')}
-              className="px-4 py-2.5 rounded-xl bg-rmg-900 hover:bg-rmg-800 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              className="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold inline-flex items-center gap-1.5"
             >
-              <Sparkles className="w-4 h-4 text-lime-accent" />
-              <span>Switch to Factory Owner Demo</span>
+              <Sparkles className="w-3.5 h-3.5 text-emerald-700" />
+              <span>Try Demo Factory Owner</span>
             </button>
-            <Link
-              to="/signup"
-              className="px-4 py-2.5 rounded-xl border border-gray-200 text-xs font-bold text-gray-700 hover:bg-gray-50"
-            >
-              Create Factory Account
+            <Link to="/login" className="font-bold text-rmg-800 hover:underline">
+              Already registered? Sign In
             </Link>
           </div>
         </div>

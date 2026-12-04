@@ -22,7 +22,7 @@ export const RegisterPage: React.FC = () => {
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<UserRole>('factory');
+  const [role, setRole] = useState<UserRole>('buyer');
   const [companyName, setCompanyName] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
@@ -33,12 +33,6 @@ export const RegisterPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
 
   const roleOptions: { id: UserRole; title: string; desc: string; icon: any }[] = [
-    {
-      id: 'factory',
-      title: 'Factory Owner / Manufacturer',
-      desc: 'List garment production units, machinery, capabilities & receive RFQs.',
-      icon: Building2,
-    },
     {
       id: 'buyer',
       title: 'Buyer / Importer / Buying House',
@@ -94,7 +88,7 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
-    if (role === 'factory') navigate('/dashboard/factory');
+    if (role === 'factory') navigate('/factories/register');
     else if (role === 'buyer') navigate('/dashboard/buyer');
     else if (role === 'supplier') navigate('/dashboard/supplier');
     else navigate('/jobs');
@@ -126,12 +120,35 @@ export const RegisterPage: React.FC = () => {
             </div>
           )}
 
+          {/* Factory Registration Redirect Banner */}
+          <Link
+            to="/factories/register"
+            className="p-4 rounded-2xl border-2 border-emerald-200 bg-emerald-50/70 hover:border-rmg-800 hover:bg-emerald-50 transition-all flex items-center justify-between gap-3 group"
+          >
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-rmg-900 text-lime-accent shrink-0">
+                <Building2 className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="font-extrabold text-gray-900 text-xs">
+                  Garment Manufacturer / Factory Owner?
+                </div>
+                <p className="text-[11px] text-gray-600 mt-0.5">
+                  Use the dedicated <strong>Factory Registration</strong> wizard to list capabilities, machinery, certificates &amp; gallery.
+                </p>
+              </div>
+            </div>
+            <span className="px-3.5 py-2 rounded-xl bg-rmg-900 text-white font-bold text-xs shrink-0 group-hover:bg-rmg-800">
+              Factory Registration →
+            </span>
+          </Link>
+
           {/* Role Selection Grid */}
           <div>
             <label className="block font-bold text-gray-700 uppercase tracking-wider mb-2">
-              Select Your Role in the Supply Chain
+              Select Your Account Role
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {roleOptions.map((opt) => {
                 const Icon = opt.icon;
                 const isSelected = role === opt.id;

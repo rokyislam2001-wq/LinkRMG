@@ -116,11 +116,11 @@ export const HeroSection: React.FC = () => {
               </button>
 
               <button
-                onClick={() => navigate('/dashboard/factory')}
+                onClick={() => navigate('/factories/register')}
                 className="px-6 py-3.5 bg-rmg-800/80 hover:bg-rmg-800 text-white font-semibold rounded-xl text-sm border border-rmg-700 transition-all flex items-center gap-2"
               >
                 <FactoryIcon className="w-4 h-4 text-lime-accent" />
-                <span>Register Your Factory</span>
+                <span>Factory Registration</span>
               </button>
             </div>
           </div>

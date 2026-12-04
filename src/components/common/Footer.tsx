@@ -68,6 +68,7 @@ export const Footer: React.FC = () => {
             <h4 className="text-white font-bold text-sm tracking-wider uppercase">Portals</h4>
             <ul className="space-y-2 text-sm text-gray-400">
               <li><Link to="/dashboard/buyer" className="hover:text-lime-accent transition-colors">Buyer RFQ Portal</Link></li>
+              <li><Link to="/factories/register" className="hover:text-lime-accent transition-colors">Factory Registration</Link></li>
               <li><Link to="/dashboard/factory" className="hover:text-lime-accent transition-colors">Factory Dashboard</Link></li>
               <li><Link to="/dashboard/supplier" className="hover:text-lime-accent transition-colors">Supplier Directory</Link></li>
               <li><Link to="/jobs" className="hover:text-lime-accent transition-colors">RMG Careers & Jobs</Link></li>
