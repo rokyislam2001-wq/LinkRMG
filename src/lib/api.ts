@@ -41,17 +41,26 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     let message = text || res.statusText;
+    let isJsonError = false;
     try {
       const parsed = JSON.parse(text);
       if (parsed && typeof parsed.error === 'string') {
         message = parsed.error;
+        isJsonError = true;
       }
     } catch {
       // keep raw text
     }
     const err = new Error(message) as Error & { status?: number };
-    err.status = res.status;
+    if (isJsonError) {
+      err.status = res.status;
+    }
     throw err;
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error('Expected JSON response from API');
   }
   return res.json() as Promise<T>;
 }

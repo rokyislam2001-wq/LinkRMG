@@ -32,3 +32,6 @@ dist-ssr
 # SQLite WAL temp files
 database/*.db-wal
 database/*.db-shm
+
+# Vercel local project link
+.vercel
