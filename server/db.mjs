@@ -3,6 +3,18 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  ALLOWED_FACTORY_STATUSES,
+  slugifyFactoryName,
+  computeFactoryCompletion,
+  migrateFactoryTables,
+  backfillFactoryTables,
+  checkDuplicateFactory,
+  insertNormalizedFactoryChildren,
+  getNormalizedFactories,
+} from './factoryHelpers.mjs';
+
+export { checkDuplicateFactory };
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -26,6 +38,10 @@ export function getDb(dbPath = process.env.LINKRMG_DB_PATH || defaultDbPath) {
 
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
+
+  // Migrate pre-existing tables before executing schemaSql (so new indexes on migrated columns succeed)
+  migrateFactoryTables(db);
+
   const schemaSql = fs.readFileSync(schemaPath, 'utf8');
   db.exec(schemaSql);
 
@@ -35,6 +51,8 @@ export function getDb(dbPath = process.env.LINKRMG_DB_PATH || defaultDbPath) {
     db.exec('ALTER TABLE profiles ADD COLUMN password_hash TEXT');
   }
 
+  backfillFactoryTables(db);
+
   const existingCount = db.prepare('SELECT COUNT(*) AS count FROM factories').get().count;
   if (existingCount === 0) {
     seedDatabase(db);
@@ -42,6 +60,18 @@ export function getDb(dbPath = process.env.LINKRMG_DB_PATH || defaultDbPath) {
 
   dbInstance = db;
   return db;
+}
+
+export function getActorById(db, actorId) {
+  if (!actorId) return null;
+  const row = db.prepare('SELECT id, email, full_name, role, account_status FROM profiles WHERE id = ?').get(actorId);
+  if (!row || row.account_status === 'suspended') return null;
+  return {
+    id: row.id,
+    email: row.email,
+    fullName: row.full_name,
+    role: row.role,
+  };
 }
 
 export function closeDb() {
@@ -125,9 +155,16 @@ export function seedDatabase(db) {
       'inquiries',
       'notifications',
       'audit_logs',
+      'factory_verification_logs',
+      'factory_documents',
+      'factory_gallery',
+      'factory_infrastructure',
+      'factory_products',
       'factory_capabilities',
       'factory_machinery',
+      'factory_certifications',
       'certifications',
+      'uploaded_files',
       'supplier_products',
       'buyer_requests',
       'jobs',
@@ -191,7 +228,7 @@ export function seedDatabase(db) {
         f.createdAt,
         f.updatedAt
       );
-      insertFactoryChildren(db, f.id, f.capabilities, f.machinery, f.certifications);
+      insertNormalizedFactoryChildren(db, f.id, f, { isAdmin: true });
     }
 
     const insertSupplier = db.prepare(`
@@ -479,63 +516,8 @@ function mapFactory(row, capabilities, machinery, certifications) {
   };
 }
 
-export function getFactories(db) {
-  const rows = db.prepare('SELECT * FROM factories ORDER BY created_at DESC').all();
-  const caps = db.prepare('SELECT * FROM factory_capabilities').all();
-  const macs = db.prepare('SELECT * FROM factory_machinery').all();
-  const certs = db.prepare('SELECT * FROM certifications').all();
-
-  const capsByFactory = new Map();
-  for (const c of caps) {
-    if (!capsByFactory.has(c.factory_id)) capsByFactory.set(c.factory_id, []);
-    capsByFactory.get(c.factory_id).push({
-      id: c.id,
-      factoryId: c.factory_id,
-      productCategory: c.product_category,
-      monthlyCapacity: c.monthly_capacity,
-      capacityUnit: c.capacity_unit,
-      minimumOrderQuantity: c.minimum_order_quantity,
-      leadTimeDays: c.lead_time_days,
-    });
-  }
-
-  const macsByFactory = new Map();
-  for (const m of macs) {
-    if (!macsByFactory.has(m.factory_id)) macsByFactory.set(m.factory_id, []);
-    macsByFactory.get(m.factory_id).push({
-      id: m.id,
-      factoryId: m.factory_id,
-      machineType: m.machine_type,
-      brandModel: m.brand_model ?? undefined,
-      quantity: m.quantity,
-      operationalStatus: m.operational_status,
-      notes: m.notes ?? undefined,
-    });
-  }
-
-  const certsByFactory = new Map();
-  for (const cert of certs) {
-    if (!certsByFactory.has(cert.factory_id)) certsByFactory.set(cert.factory_id, []);
-    certsByFactory.get(cert.factory_id).push({
-      id: cert.id,
-      factoryId: cert.factory_id,
-      certificationType: cert.certification_type,
-      issuer: cert.issuer,
-      issueDate: cert.issue_date,
-      expiryDate: cert.expiry_date,
-      verificationStatus: cert.verification_status,
-      documentPath: cert.document_path ?? undefined,
-    });
-  }
-
-  return rows.map((row) =>
-    mapFactory(
-      row,
-      capsByFactory.get(row.id) || [],
-      macsByFactory.get(row.id) || [],
-      certsByFactory.get(row.id) || []
-    )
-  );
+export function getFactories(db, actor = null) {
+  return getNormalizedFactories(db, actor);
 }
 
 export function getSuppliers(db) {
@@ -574,10 +556,11 @@ export function getSuppliers(db) {
   }));
 }
 
-export function getBootstrapData(db, buyerId) {
+export function getBootstrapData(db, buyerId, actor = null) {
+  const effectiveActor = actor || (buyerId ? getActorById(db, buyerId) : null);
   return {
     profiles: db.prepare('SELECT * FROM profiles ORDER BY created_at ASC').all().map(mapProfile),
-    factories: getFactories(db),
+    factories: getFactories(db, effectiveActor),
     suppliers: getSuppliers(db),
     buyerRequests: db.prepare('SELECT * FROM buyer_requests ORDER BY created_at DESC').all().map((r) => ({
       id: r.id,
@@ -893,32 +876,89 @@ export function upsertProfile(db, profile) {
 }
 
 export function createFactory(db, factory, actor = {}) {
+  const effectiveRole = actor?.role || 'factory';
+  if (effectiveRole !== 'factory' && effectiveRole !== 'admin') {
+    return { error: 'Only Factory Owners or Administrators can register a factory.', status: 403 };
+  }
+
+  if (!factory.name || !String(factory.name).trim() || !factory.district) {
+    return { error: 'Factory name and district are required.', status: 400 };
+  }
+
+  const dup = checkDuplicateFactory(db, {
+    name: factory.name,
+    registrationNumber: factory.registrationNumber,
+    district: factory.district,
+  });
+  if (dup.isDuplicate) {
+    return { error: dup.reason, status: 409, duplicate: dup.existingFactory };
+  }
+
   const now = new Date().toISOString();
+  const id = factory.id || `fac-${Date.now()}`;
+  const baseSlug = factory.slug || slugifyFactoryName(factory.name);
+  const slugConflict = db.prepare('SELECT 1 FROM factories WHERE slug = ?').get(baseSlug);
+  const slug = slugConflict ? `${baseSlug}-${Date.now().toString().slice(-4)}` : baseSlug;
+
+  // Never allow non-admins to self-verify on creation
+  const isAdmin = effectiveRole === 'admin';
+  const requestedStatus = factory.verificationStatus === 'draft' ? 'draft' : 'submitted';
+  const verificationStatus = isAdmin && ALLOWED_FACTORY_STATUSES.has(factory.verificationStatus)
+    ? factory.verificationStatus
+    : requestedStatus;
+
+  const ownerId = isAdmin && factory.ownerId ? factory.ownerId : (actor?.id || factory.ownerId || 'unknown');
+  const completionPercentage = computeFactoryCompletion(factory);
+  const coverImage =
+    (factory.gallery || []).find((g) => g.isCover)?.imageUrl ||
+    factory.coverImage ||
+    'https://images.unsplash.com/photo-1558618666-fcd25c85cd64?auto=format&fit=crop&w=1200&q=80';
+  const images =
+    (factory.gallery || []).length > 0
+      ? factory.gallery.map((g) => g.imageUrl)
+      : (factory.images || []);
+
   const record = {
     ...factory,
-    id: factory.id || `fac-${Date.now()}`,
+    id,
+    ownerId,
+    slug,
+    verificationStatus,
+    completionPercentage,
+    coverImage,
+    images,
+    complianceScore: Number(factory.complianceScore) || 60,
+    yearEstablished: Number(factory.yearEstablished) || new Date().getFullYear(),
+    totalWorkers: Number(factory.totalWorkers) || 1,
     createdAt: factory.createdAt || now,
-    updatedAt: factory.updatedAt || now,
+    updatedAt: now,
   };
+
   const log = {
     id: `log-${Date.now()}`,
-    actorId: actor.id || record.ownerId || 'unknown',
-    actorName: actor.fullName || 'Anonymous',
-    action: 'Registered New Factory Profile',
+    actorId: actor?.id || ownerId,
+    actorName: actor?.fullName || 'Factory Owner',
+    action: verificationStatus === 'draft' ? 'Saved Factory Draft' : 'Submitted Factory Registration',
     entityType: 'factory',
     entityId: record.id,
-    details: `Factory "${record.name}" submitted in ${record.district}.`,
+    details: `Factory "${record.name}" (${record.district}) saved as ${verificationStatus}.`,
     createdAt: now,
   };
+
+  const vLogId = `vlog-${Date.now()}`;
 
   runInTransaction(db, () => {
     db.prepare(`
       INSERT INTO factories (
-        id, owner_id, name, slug, tagline, description, address, district, industrial_area,
-        manufacturing_types, year_established, total_workers, compliance_score, website,
-        contact_email, contact_phone, verification_status, cover_image, logo_url, images,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, owner_id, name, slug, tagline, description, registration_number, ownership_type,
+        factory_type, address, division, district, upazila, industrial_area, google_maps_url,
+        manufacturing_types, year_established, total_workers, building_area_sqft,
+        authorized_person_name, authorized_person_designation, compliance_score,
+        completion_percentage, website, contact_email, contact_phone, verification_status,
+        admin_remarks, cover_image, logo_url, intro_video_url, profile_pdf_url, brochure_url,
+        production_lines, working_shifts, export_countries, sample_development,
+        custom_manufacturing, images, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       record.id,
       record.ownerId,
@@ -926,80 +966,232 @@ export function createFactory(db, factory, actor = {}) {
       record.slug,
       record.tagline || '',
       record.description || '',
+      record.registrationNumber ?? null,
+      record.ownershipType ?? null,
+      record.factoryType ?? null,
       record.address || '',
+      record.division ?? null,
       record.district || '',
+      record.upazila ?? null,
       record.industrialArea ?? null,
+      record.googleMapsUrl ?? null,
       JSON.stringify(record.manufacturingTypes || []),
       record.yearEstablished,
       record.totalWorkers,
+      record.buildingAreaSqft ?? null,
+      record.authorizedPersonName ?? null,
+      record.authorizedPersonDesignation ?? null,
       record.complianceScore,
+      record.completionPercentage,
       record.website ?? null,
       record.contactEmail || '',
       record.contactPhone || '',
-      record.verificationStatus || 'pending',
-      record.coverImage || '',
+      record.verificationStatus,
+      null,
+      record.coverImage,
       record.logoUrl ?? null,
-      JSON.stringify(record.images || []),
+      record.introVideoUrl ?? null,
+      record.profilePdfUrl ?? null,
+      record.brochureUrl ?? null,
+      record.productionLines ?? null,
+      record.workingShifts ?? null,
+      JSON.stringify(record.exportCountries || []),
+      record.sampleDevelopment ? 1 : 0,
+      record.customManufacturing ? 1 : 0,
+      JSON.stringify(record.images),
       record.createdAt,
       record.updatedAt
     );
-    insertFactoryChildren(db, record.id, record.capabilities, record.machinery, record.certifications);
+
+    insertNormalizedFactoryChildren(db, record.id, record, { isAdmin });
+
+    db.prepare(`
+      INSERT INTO factory_verification_logs (
+        id, factory_id, actor_id, actor_name, action, previous_status, new_status,
+        target_type, target_id, remarks, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      vLogId,
+      record.id,
+      log.actorId,
+      log.actorName,
+      log.action,
+      null,
+      record.verificationStatus,
+      'factory',
+      record.id,
+      log.details,
+      now
+    );
+
     db.prepare(`
       INSERT INTO audit_logs (id, actor_id, actor_name, action, entity_type, entity_id, details, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(log.id, log.actorId, log.actorName, log.action, log.entityType, log.entityId, log.details, log.createdAt);
   });
 
-  return { factory: record, auditLog: log };
+  const persisted = getNormalizedFactories(db, { id: ownerId, role: effectiveRole }).find((f) => f.id === record.id) || record;
+  return { factory: persisted, auditLog: log };
 }
 
-export function updateFactory(db, factory) {
+export function updateFactory(db, factory, actor = null) {
+  const existing = db.prepare('SELECT * FROM factories WHERE id = ?').get(factory.id);
+  if (!existing) {
+    return { error: 'Factory not found.', status: 404 };
+  }
+
+  const isAdmin = actor?.role === 'admin';
+  if (actor && !isAdmin && existing.owner_id !== actor.id) {
+    return { error: 'Forbidden: you do not own this factory profile.', status: 403 };
+  }
+
+  const dup = checkDuplicateFactory(db, {
+    name: factory.name || existing.name,
+    registrationNumber: factory.registrationNumber,
+    district: factory.district || existing.district,
+    excludeId: factory.id,
+  });
+  if (dup.isDuplicate) {
+    return { error: dup.reason, status: 409, duplicate: dup.existingFactory };
+  }
+
   const now = new Date().toISOString();
-  const updated = { ...factory, updatedAt: now };
+
+  // Protect verification status from frontend tampering
+  let nextStatus = existing.verification_status;
+  if (isAdmin && ALLOWED_FACTORY_STATUSES.has(factory.verificationStatus)) {
+    nextStatus = factory.verificationStatus;
+  } else if (factory.verificationStatus === 'draft' && existing.verification_status === 'draft') {
+    nextStatus = 'draft';
+  } else if (factory.verificationStatus === 'submitted' && (existing.verification_status === 'draft' || existing.verification_status === 'needs_correction')) {
+    nextStatus = 'submitted';
+  }
+
+  const existingCertRows = db.prepare('SELECT * FROM factory_certifications WHERE factory_id = ?').all(factory.id);
+  const existingCertMap = new Map(existingCertRows.map((c) => [c.id, c]));
+  const existingDocRows = db.prepare('SELECT * FROM factory_documents WHERE factory_id = ?').all(factory.id);
+  const existingDocMap = new Map(existingDocRows.map((d) => [d.id, d]));
+
+  const coverImage =
+    (factory.gallery || []).find((g) => g.isCover)?.imageUrl ||
+    factory.coverImage ||
+    existing.cover_image;
+  const images =
+    (factory.gallery || []).length > 0
+      ? factory.gallery.map((g) => g.imageUrl)
+      : (factory.images || []);
+
+  const updated = {
+    ...factory,
+    ownerId: existing.owner_id,
+    verificationStatus: nextStatus,
+    completionPercentage: computeFactoryCompletion(factory),
+    coverImage,
+    images,
+    updatedAt: now,
+  };
 
   runInTransaction(db, () => {
     db.prepare(`
       UPDATE factories SET
-        name = ?, slug = ?, tagline = ?, description = ?, address = ?, district = ?,
-        industrial_area = ?, manufacturing_types = ?, year_established = ?, total_workers = ?,
-        compliance_score = ?, website = ?, contact_email = ?, contact_phone = ?,
-        verification_status = ?, cover_image = ?, logo_url = ?, images = ?, updated_at = ?
+        name = ?, slug = ?, tagline = ?, description = ?, registration_number = ?,
+        ownership_type = ?, factory_type = ?, address = ?, division = ?, district = ?,
+        upazila = ?, industrial_area = ?, google_maps_url = ?, manufacturing_types = ?,
+        year_established = ?, total_workers = ?, building_area_sqft = ?,
+        authorized_person_name = ?, authorized_person_designation = ?, compliance_score = ?,
+        completion_percentage = ?, website = ?, contact_email = ?, contact_phone = ?,
+        verification_status = ?, cover_image = ?, logo_url = ?, intro_video_url = ?,
+        profile_pdf_url = ?, brochure_url = ?, production_lines = ?, working_shifts = ?,
+        export_countries = ?, sample_development = ?, custom_manufacturing = ?,
+        images = ?, updated_at = ?
       WHERE id = ?
     `).run(
       updated.name,
-      updated.slug,
+      updated.slug || existing.slug,
       updated.tagline || '',
       updated.description || '',
+      updated.registrationNumber ?? null,
+      updated.ownershipType ?? null,
+      updated.factoryType ?? null,
       updated.address || '',
+      updated.division ?? null,
       updated.district || '',
+      updated.upazila ?? null,
       updated.industrialArea ?? null,
+      updated.googleMapsUrl ?? null,
       JSON.stringify(updated.manufacturingTypes || []),
-      updated.yearEstablished,
-      updated.totalWorkers,
-      updated.complianceScore,
+      Number(updated.yearEstablished) || existing.year_established,
+      Number(updated.totalWorkers) || existing.total_workers,
+      updated.buildingAreaSqft ?? null,
+      updated.authorizedPersonName ?? null,
+      updated.authorizedPersonDesignation ?? null,
+      Number(updated.complianceScore) ?? existing.compliance_score,
+      updated.completionPercentage,
       updated.website ?? null,
       updated.contactEmail || '',
       updated.contactPhone || '',
       updated.verificationStatus,
       updated.coverImage || '',
       updated.logoUrl ?? null,
+      updated.introVideoUrl ?? null,
+      updated.profilePdfUrl ?? null,
+      updated.brochureUrl ?? null,
+      updated.productionLines ?? null,
+      updated.workingShifts ?? null,
+      JSON.stringify(updated.exportCountries || []),
+      updated.sampleDevelopment ? 1 : 0,
+      updated.customManufacturing ? 1 : 0,
       JSON.stringify(updated.images || []),
       updated.updatedAt,
       updated.id
     );
 
+    db.prepare('DELETE FROM factory_products WHERE factory_id = ?').run(updated.id);
     db.prepare('DELETE FROM factory_capabilities WHERE factory_id = ?').run(updated.id);
     db.prepare('DELETE FROM factory_machinery WHERE factory_id = ?').run(updated.id);
+    db.prepare('DELETE FROM factory_certifications WHERE factory_id = ?').run(updated.id);
     db.prepare('DELETE FROM certifications WHERE factory_id = ?').run(updated.id);
-    insertFactoryChildren(db, updated.id, updated.capabilities, updated.machinery, updated.certifications);
+    db.prepare('DELETE FROM factory_infrastructure WHERE factory_id = ?').run(updated.id);
+    db.prepare('DELETE FROM factory_gallery WHERE factory_id = ?').run(updated.id);
+    db.prepare('DELETE FROM factory_documents WHERE factory_id = ?').run(updated.id);
+
+    insertNormalizedFactoryChildren(db, updated.id, updated, {
+      isAdmin,
+      existingCertMap,
+      existingDocMap,
+    });
+
+    if (nextStatus !== existing.verification_status) {
+      db.prepare(`
+        INSERT INTO factory_verification_logs (
+          id, factory_id, actor_id, actor_name, action, previous_status, new_status,
+          target_type, target_id, remarks, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        `vlog-${Date.now()}`,
+        updated.id,
+        actor?.id || existing.owner_id,
+        actor?.fullName || 'Factory Owner',
+        `Factory status changed to ${nextStatus}`,
+        existing.verification_status,
+        nextStatus,
+        'factory',
+        updated.id,
+        'Submitted updated factory profile for compliance review.',
+        now
+      );
+    }
   });
 
-  return updated;
+  return getNormalizedFactories(db, actor || { id: existing.owner_id, role: 'factory' }).find((f) => f.id === updated.id) || updated;
 }
 
 export function updateFactoryVerification(db, factoryId, status, auditNote, actor = {}) {
-  const target = db.prepare('SELECT id, name, owner_id FROM factories WHERE id = ?').get(factoryId);
+  const target = db.prepare('SELECT id, name, owner_id, verification_status FROM factories WHERE id = ?').get(factoryId);
   if (!target) return null;
+  if (!ALLOWED_FACTORY_STATUSES.has(status)) {
+    return { error: 'Invalid verification status.', status: 400 };
+  }
 
   const now = new Date().toISOString();
   const log = {
@@ -1012,14 +1204,27 @@ export function updateFactoryVerification(db, factoryId, status, auditNote, acto
     details: auditNote || `Status updated for ${target.name}.`,
     createdAt: now,
   };
+  const vLog = {
+    id: `vlog-${Date.now()}`,
+    factoryId,
+    actorId: log.actorId,
+    actorName: log.actorName,
+    action: `Profile ${status.replace('_', ' ')}`,
+    previousStatus: target.verification_status,
+    newStatus: status,
+    targetType: 'factory',
+    targetId: factoryId,
+    remarks: auditNote || `Status updated for ${target.name}.`,
+    createdAt: now,
+  };
 
   let notification = null;
   if (target.owner_id) {
     notification = {
       id: `notif-${Date.now()}`,
       userId: target.owner_id,
-      title: `Factory Verification Update: ${status}`,
-      message: `Your factory profile "${target.name}" has been marked as ${status}.${auditNote ? ` Note: ${auditNote}` : ''}`,
+      title: `Factory Verification Update: ${status.replace('_', ' ')}`,
+      message: `Your factory profile "${target.name}" is now ${status.replace('_', ' ')}.${auditNote ? ` Remarks: ${auditNote}` : ''}`,
       notificationType: 'verification',
       linkUrl: '/dashboard/factory',
       createdAt: now,
@@ -1027,7 +1232,22 @@ export function updateFactoryVerification(db, factoryId, status, auditNote, acto
   }
 
   runInTransaction(db, () => {
-    db.prepare('UPDATE factories SET verification_status = ?, updated_at = ? WHERE id = ?').run(status, now, factoryId);
+    db.prepare('UPDATE factories SET verification_status = ?, admin_remarks = ?, updated_at = ? WHERE id = ?').run(
+      status,
+      auditNote ?? null,
+      now,
+      factoryId
+    );
+    db.prepare(`
+      INSERT INTO factory_verification_logs (
+        id, factory_id, actor_id, actor_name, action, previous_status, new_status,
+        target_type, target_id, remarks, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      vLog.id, vLog.factoryId, vLog.actorId, vLog.actorName, vLog.action,
+      vLog.previousStatus, vLog.newStatus, vLog.targetType, vLog.targetId,
+      vLog.remarks, vLog.createdAt
+    );
     db.prepare(`
       INSERT INTO audit_logs (id, actor_id, actor_name, action, entity_type, entity_id, details, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -1041,7 +1261,183 @@ export function updateFactoryVerification(db, factoryId, status, auditNote, acto
     }
   });
 
-  return { updatedAt: now, auditLog: log, notification };
+  return { updatedAt: now, auditLog: log, verificationLog: vLog, notification };
+}
+
+export function verifyCertification(db, factoryId, certId, status, remarks, actor = {}) {
+  const cert = db.prepare('SELECT * FROM factory_certifications WHERE id = ? AND factory_id = ?').get(certId, factoryId);
+  const fac = db.prepare('SELECT id, name, owner_id FROM factories WHERE id = ?').get(factoryId);
+  if (!cert || !fac) return null;
+  if (!ALLOWED_FACTORY_STATUSES.has(status)) {
+    return { error: 'Invalid certification verification status.', status: 400 };
+  }
+
+  const now = new Date().toISOString();
+  const actorId = actor.id || 'user-admin-1';
+  const actorName = actor.fullName || 'Administrator';
+  const vLog = {
+    id: `vlog-${Date.now()}`,
+    factoryId,
+    actorId,
+    actorName,
+    action: `Certification "${cert.certification_name}" marked ${status.replace('_', ' ')}`,
+    previousStatus: cert.verification_status,
+    newStatus: status,
+    targetType: 'certification',
+    targetId: certId,
+    remarks: remarks || null,
+    createdAt: now,
+  };
+  const auditLog = {
+    id: `log-${Date.now()}`,
+    actorId,
+    actorName,
+    action: `Certification ${status.toUpperCase()}: ${cert.certification_name}`,
+    entityType: 'certification',
+    entityId: certId,
+    details: `${fac.name} — ${remarks || `Marked as ${status}`}`,
+    createdAt: now,
+  };
+
+  let notification = null;
+  if (fac.owner_id) {
+    notification = {
+      id: `notif-${Date.now()}`,
+      userId: fac.owner_id,
+      title: `Certification Review: ${cert.certification_name}`,
+      message: `Your ${cert.certification_name} certificate for "${fac.name}" was marked ${status.replace('_', ' ')}.${remarks ? ` Note: ${remarks}` : ''}`,
+      notificationType: 'verification',
+      linkUrl: '/dashboard/factory',
+      createdAt: now,
+    };
+  }
+
+  runInTransaction(db, () => {
+    db.prepare(`
+      UPDATE factory_certifications
+      SET verification_status = ?, admin_remarks = ?, verified_by = ?, verified_at = ?
+      WHERE id = ? AND factory_id = ?
+    `).run(status, remarks ?? null, actorName, status === 'verified' ? now : null, certId, factoryId);
+
+    db.prepare('UPDATE certifications SET verification_status = ? WHERE id = ? AND factory_id = ?').run(
+      status,
+      certId,
+      factoryId
+    );
+
+    // Recalculate factory compliance score based on verified certifications ratio
+    const allCerts = db.prepare('SELECT verification_status FROM factory_certifications WHERE factory_id = ?').all(factoryId);
+    const verifiedCount = allCerts.filter((c) => c.verification_status === 'verified').length;
+    const score = allCerts.length > 0 ? Math.min(100, 60 + Math.round((verifiedCount / allCerts.length) * 40)) : 60;
+    db.prepare('UPDATE factories SET compliance_score = ?, updated_at = ? WHERE id = ?').run(score, now, factoryId);
+
+    db.prepare(`
+      INSERT INTO factory_verification_logs (
+        id, factory_id, actor_id, actor_name, action, previous_status, new_status,
+        target_type, target_id, remarks, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      vLog.id, vLog.factoryId, vLog.actorId, vLog.actorName, vLog.action,
+      vLog.previousStatus, vLog.newStatus, vLog.targetType, vLog.targetId,
+      vLog.remarks, vLog.createdAt
+    );
+
+    db.prepare(`
+      INSERT INTO audit_logs (id, actor_id, actor_name, action, entity_type, entity_id, details, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(auditLog.id, auditLog.actorId, auditLog.actorName, auditLog.action, auditLog.entityType, auditLog.entityId, auditLog.details, auditLog.createdAt);
+
+    if (notification) {
+      db.prepare(`
+        INSERT INTO notifications (id, user_id, title, message, notification_type, link_url, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(notification.id, notification.userId, notification.title, notification.message, notification.notificationType, notification.linkUrl, notification.createdAt);
+    }
+  });
+
+  return { updatedAt: now, auditLog, verificationLog: vLog, notification };
+}
+
+export function verifyFactoryDocument(db, factoryId, docId, status, remarks, actor = {}) {
+  const doc = db.prepare('SELECT * FROM factory_documents WHERE id = ? AND factory_id = ?').get(docId, factoryId);
+  const fac = db.prepare('SELECT id, name, owner_id FROM factories WHERE id = ?').get(factoryId);
+  if (!doc || !fac) return null;
+  if (!ALLOWED_FACTORY_STATUSES.has(status)) {
+    return { error: 'Invalid document verification status.', status: 400 };
+  }
+
+  const now = new Date().toISOString();
+  const actorId = actor.id || 'user-admin-1';
+  const actorName = actor.fullName || 'Administrator';
+  const vLog = {
+    id: `vlog-${Date.now()}`,
+    factoryId,
+    actorId,
+    actorName,
+    action: `Document "${doc.document_type}" marked ${status.replace('_', ' ')}`,
+    previousStatus: doc.verification_status,
+    newStatus: status,
+    targetType: 'document',
+    targetId: docId,
+    remarks: remarks || null,
+    createdAt: now,
+  };
+  const auditLog = {
+    id: `log-${Date.now()}`,
+    actorId,
+    actorName,
+    action: `Document ${status.toUpperCase()}: ${doc.document_type}`,
+    entityType: 'document',
+    entityId: docId,
+    details: `${fac.name} — ${remarks || `Marked as ${status}`}`,
+    createdAt: now,
+  };
+
+  let notification = null;
+  if (fac.owner_id) {
+    notification = {
+      id: `notif-${Date.now()}`,
+      userId: fac.owner_id,
+      title: `Document Review: ${doc.document_type}`,
+      message: `Your "${doc.document_type}" for "${fac.name}" was marked ${status.replace('_', ' ')}.${remarks ? ` Note: ${remarks}` : ''}`,
+      notificationType: 'verification',
+      linkUrl: '/dashboard/factory',
+      createdAt: now,
+    };
+  }
+
+  runInTransaction(db, () => {
+    db.prepare(`
+      UPDATE factory_documents
+      SET verification_status = ?, admin_remarks = ?, verified_by = ?, verified_at = ?
+      WHERE id = ? AND factory_id = ?
+    `).run(status, remarks ?? null, actorName, status === 'verified' ? now : null, docId, factoryId);
+
+    db.prepare(`
+      INSERT INTO factory_verification_logs (
+        id, factory_id, actor_id, actor_name, action, previous_status, new_status,
+        target_type, target_id, remarks, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      vLog.id, vLog.factoryId, vLog.actorId, vLog.actorName, vLog.action,
+      vLog.previousStatus, vLog.newStatus, vLog.targetType, vLog.targetId,
+      vLog.remarks, vLog.createdAt
+    );
+
+    db.prepare(`
+      INSERT INTO audit_logs (id, actor_id, actor_name, action, entity_type, entity_id, details, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(auditLog.id, auditLog.actorId, auditLog.actorName, auditLog.action, auditLog.entityType, auditLog.entityId, auditLog.details, auditLog.createdAt);
+
+    if (notification) {
+      db.prepare(`
+        INSERT INTO notifications (id, user_id, title, message, notification_type, link_url, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(notification.id, notification.userId, notification.title, notification.message, notification.notificationType, notification.linkUrl, notification.createdAt);
+    }
+  });
+
+  return { updatedAt: now, auditLog, verificationLog: vLog, notification };
 }
 
 export function createSupplier(db, supplier) {

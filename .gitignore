@@ -35,3 +35,6 @@ database/*.db-shm
 
 # Vercel local project link
 .vercel
+
+# Uploaded user assets and private documents
+uploads/

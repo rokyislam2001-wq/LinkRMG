@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
-import { Factory, FactoryCapability, FactoryMachinery, Certification } from '../../types';
+import { FactoryCapability, FactoryMachinery } from '../../types';
 import { VerificationBadge, ComplianceScoreBadge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
+import { calculateProfileCompletion } from '../../lib/factoryConstants';
 import { 
   Building2, 
   Cpu, 
@@ -11,24 +13,23 @@ import {
   Layers, 
   Mail, 
   DollarSign, 
-  TrendingUp, 
   Plus, 
   Trash2, 
-  Check, 
-  Edit3, 
   AlertCircle,
   Eye,
   CheckCircle2,
-  Calendar
+  Sparkles,
+  ExternalLink
 } from 'lucide-react';
 import { formatDate } from '../../lib/utils';
 
 export const FactoryDashboard: React.FC = () => {
   const { currentUser } = useAuth();
-  const { factories, updateFactory, inquiries, updateInquiryStatus, quotations, buyerRequests } = useData();
+  const { factories, updateFactory, inquiries, updateInquiryStatus, quotations } = useData();
 
-  // Find factory owned by current user or fallback to GreenThread
-  const myFactory = factories.find(f => f.ownerId === (currentUser?.id || 'user-factory-1')) || factories[0];
+  // Find factory owned by current user or fallback to GreenThread for demo account
+  const ownedFactories = factories.filter(f => f.ownerId === (currentUser?.id || 'user-factory-1'));
+  const myFactory = ownedFactories[0] || (currentUser?.id === 'user-factory-1' ? factories[0] : undefined);
 
   const [activeTab, setActiveTab] = useState<'overview' | 'capabilities' | 'machinery' | 'certs' | 'inquiries' | 'rfqs'>('overview');
 
@@ -50,16 +51,7 @@ export const FactoryDashboard: React.FC = () => {
   const myQuotations = quotations.filter(q => q.factoryId === myFactory?.id);
 
   // Profile completion score
-  const calculateCompletion = (f: Factory) => {
-    let score = 20; // registered
-    if (f.description && f.description.length > 50) score += 20;
-    if (f.capabilities && f.capabilities.length > 0) score += 20;
-    if (f.machinery && f.machinery.length > 0) score += 20;
-    if (f.certifications && f.certifications.length > 0) score += 20;
-    return Math.min(100, score);
-  };
-
-  const completionScore = myFactory ? calculateCompletion(myFactory) : 0;
+  const completionScore = myFactory ? (myFactory.completionPercentage || calculateProfileCompletion(myFactory)) : 0;
 
   const handleAddCapability = (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,31 +118,76 @@ export const FactoryDashboard: React.FC = () => {
   return (
     <div className="bg-surface-muted min-h-screen py-8">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
+
+        {!myFactory ? (
+          <div className="bg-white rounded-3xl p-10 border border-gray-200 shadow-sm text-center space-y-4">
+            <div className="w-16 h-16 rounded-2xl bg-rmg-900 text-lime-accent flex items-center justify-center mx-auto">
+              <Building2 className="w-8 h-8" />
+            </div>
+            <h1 className="text-2xl font-extrabold text-gray-900">Register Your Garment Factory on LinkRMG</h1>
+            <p className="text-xs text-gray-600 max-w-md mx-auto leading-relaxed">
+              Launch our 7-step Factory Profile Wizard to add your legal registration, compliance certificates, production lines, machinery, photo gallery, and documents.
+            </p>
+            <div className="pt-2">
+              <Link
+                to="/factories/register"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-rmg-900 hover:bg-rmg-800 text-white text-xs font-bold shadow-sm"
+              >
+                <Sparkles className="w-4 h-4 text-lime-accent" />
+                <span>Start Factory Registration Wizard</span>
+              </Link>
+            </div>
+          </div>
+        ) : (
+        <>
         {/* Top Header Card */}
-        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200 shadow-sm mb-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
+        <div className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-200 shadow-sm mb-6 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="flex items-center gap-4">
             <img 
-              src={myFactory?.coverImage} 
-              alt={myFactory?.name} 
+              src={myFactory.logoUrl || myFactory.coverImage} 
+              alt={myFactory.name} 
               className="w-16 h-16 rounded-2xl object-cover border-2 border-rmg-800"
             />
             <div>
-              <div className="flex items-center gap-2">
-                <VerificationBadge status={myFactory?.verificationStatus || 'pending'} />
-                <ComplianceScoreBadge score={myFactory?.complianceScore || 90} />
+              <div className="flex flex-wrap items-center gap-2">
+                <VerificationBadge status={myFactory.verificationStatus || 'pending'} />
+                <ComplianceScoreBadge score={myFactory.complianceScore || 90} />
               </div>
               <h1 className="text-2xl font-extrabold text-gray-900 mt-1">
-                {myFactory?.name}
+                {myFactory.name}
               </h1>
               <p className="text-xs text-gray-500">
-                {myFactory?.industrialArea || myFactory?.district}, Bangladesh • Managed by {currentUser?.fullName}
+                {myFactory.industrialArea || myFactory.district}, Bangladesh • Managed by {currentUser?.fullName}
               </p>
+              <div className="flex flex-wrap items-center gap-2 mt-3">
+                <Link
+                  to={`/factories/edit/${myFactory.id}`}
+                  className="px-3.5 py-2 rounded-xl bg-rmg-900 hover:bg-rmg-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-lime-accent" />
+                  <span>Open Full Profile Wizard</span>
+                </Link>
+                <Link
+                  to="/factories/register"
+                  className="px-3.5 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-gray-800 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5 text-rmg-800" />
+                  <span>Register Another Factory</span>
+                </Link>
+                <Link
+                  to={`/factories/${myFactory.slug}`}
+                  className="px-3.5 py-2 rounded-xl border border-gray-200 bg-white hover:bg-gray-50 text-rmg-800 text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>Public Profile</span>
+                  <ExternalLink className="w-3 h-3" />
+                </Link>
+              </div>
             </div>
           </div>
 
           {/* Profile Completion Bar */}
-          <div className="md:w-64 bg-surface-muted p-4 rounded-2xl border border-gray-200">
+          <div className="lg:w-72 bg-surface-muted p-4 rounded-2xl border border-gray-200">
             <div className="flex items-center justify-between text-xs font-bold mb-1.5">
               <span className="text-gray-700">Profile Completeness</span>
               <span className="text-rmg-800">{completionScore}%</span>
@@ -162,10 +199,28 @@ export const FactoryDashboard: React.FC = () => {
               />
             </div>
             <span className="text-[10px] text-gray-500 mt-1 block">
-              Complete profile to boost ranking in buyer search results.
+              Complete certifications, gallery, and legal docs in the wizard to boost buyer trust.
             </span>
           </div>
         </div>
+
+        {myFactory.adminRemarks && (myFactory.verificationStatus === 'needs_correction' || myFactory.verificationStatus === 'rejected') && (
+          <div className="mb-6 p-4 rounded-2xl bg-sky-50 border border-sky-200 text-sky-950 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+              <div>
+                <strong className="block font-bold">Admin Verification Feedback</strong>
+                <span>{myFactory.adminRemarks}</span>
+              </div>
+            </div>
+            <Link
+              to={`/factories/edit/${myFactory.id}`}
+              className="px-3.5 py-2 rounded-xl bg-rmg-900 text-white font-bold shrink-0"
+            >
+              Update &amp; Resubmit →
+            </Link>
+          </div>
+        )}
 
         {/* Quick Analytics Metrics */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
@@ -542,6 +597,9 @@ export const FactoryDashboard: React.FC = () => {
               ))
             )}
           </div>
+        )}
+
+        </>
         )}
 
       </div>

@@ -1,5 +1,5 @@
--- LinkRMG SQLite Database Schema
--- Automatically initialized by server/db.mjs into database/linkrmg.db
+-- LinkRMG SQLite Normalized Database Schema
+-- Automatically initialized and migrated by server/db.mjs into database/linkrmg.db
 
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
@@ -24,24 +24,63 @@ CREATE TABLE IF NOT EXISTS factories (
     slug TEXT UNIQUE NOT NULL,
     tagline TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
+    registration_number TEXT,
+    ownership_type TEXT,
+    factory_type TEXT,
     address TEXT NOT NULL DEFAULT '',
+    division TEXT,
     district TEXT NOT NULL DEFAULT '',
+    upazila TEXT,
     industrial_area TEXT,
-    manufacturing_types TEXT NOT NULL DEFAULT '[]', -- JSON array
+    google_maps_url TEXT,
+    manufacturing_types TEXT NOT NULL DEFAULT '[]',
     year_established INTEGER NOT NULL,
     total_workers INTEGER NOT NULL,
+    building_area_sqft INTEGER,
+    authorized_person_name TEXT,
+    authorized_person_designation TEXT,
     compliance_score INTEGER NOT NULL DEFAULT 0 CHECK (compliance_score BETWEEN 0 AND 100),
+    completion_percentage INTEGER NOT NULL DEFAULT 0 CHECK (completion_percentage BETWEEN 0 AND 100),
     website TEXT,
     contact_email TEXT NOT NULL DEFAULT '',
     contact_phone TEXT NOT NULL DEFAULT '',
-    verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'verified', 'rejected', 'needs_correction')),
+    verification_status TEXT NOT NULL DEFAULT 'draft' CHECK (verification_status IN ('draft', 'pending', 'submitted', 'under_review', 'needs_correction', 'verified', 'rejected')),
+    admin_remarks TEXT,
     cover_image TEXT NOT NULL DEFAULT '',
     logo_url TEXT,
-    images TEXT NOT NULL DEFAULT '[]', -- JSON array
+    intro_video_url TEXT,
+    profile_pdf_url TEXT,
+    brochure_url TEXT,
+    production_lines INTEGER,
+    working_shifts INTEGER,
+    export_countries TEXT NOT NULL DEFAULT '[]',
+    sample_development INTEGER NOT NULL DEFAULT 0,
+    custom_manufacturing INTEGER NOT NULL DEFAULT 0,
+    images TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS factory_products (
+    id TEXT PRIMARY KEY,
+    factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+    product_category TEXT NOT NULL,
+    sector_type TEXT,
+    monthly_capacity INTEGER NOT NULL,
+    capacity_unit TEXT NOT NULL DEFAULT 'pcs',
+    minimum_order_quantity INTEGER NOT NULL,
+    lead_time_days INTEGER NOT NULL,
+    production_lines INTEGER,
+    workers_assigned INTEGER,
+    machines_assigned INTEGER,
+    working_shifts INTEGER,
+    export_countries TEXT NOT NULL DEFAULT '[]',
+    sample_development INTEGER NOT NULL DEFAULT 0,
+    custom_manufacturing INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+-- Legacy compatibility mirror table
 CREATE TABLE IF NOT EXISTS factory_capabilities (
     id TEXT PRIMARY KEY,
     factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
@@ -56,12 +95,42 @@ CREATE TABLE IF NOT EXISTS factory_machinery (
     id TEXT PRIMARY KEY,
     factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
     machine_type TEXT NOT NULL,
+    category TEXT,
+    brand TEXT,
+    model TEXT,
     brand_model TEXT,
     quantity INTEGER NOT NULL,
+    country_of_origin TEXT,
+    installation_year INTEGER,
     operational_status TEXT NOT NULL DEFAULT 'Operational' CHECK (operational_status IN ('Operational', 'Maintenance', 'Standby')),
+    photo_url TEXT,
+    photo_file_id TEXT,
+    description TEXT,
     notes TEXT
 );
 
+CREATE TABLE IF NOT EXISTS factory_certifications (
+    id TEXT PRIMARY KEY,
+    factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+    certification_name TEXT NOT NULL,
+    is_custom INTEGER NOT NULL DEFAULT 0,
+    certificate_number TEXT,
+    issuer TEXT NOT NULL,
+    issue_date TEXT NOT NULL,
+    expiry_date TEXT NOT NULL,
+    pdf_file_id TEXT,
+    pdf_url TEXT,
+    image_file_id TEXT,
+    image_url TEXT,
+    notes TEXT,
+    verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('draft', 'pending', 'submitted', 'under_review', 'needs_correction', 'verified', 'rejected')),
+    admin_remarks TEXT,
+    verified_by TEXT,
+    verified_at TEXT,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+-- Legacy compatibility mirror table
 CREATE TABLE IF NOT EXISTS certifications (
     id TEXT PRIMARY KEY,
     factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
@@ -69,8 +138,89 @@ CREATE TABLE IF NOT EXISTS certifications (
     issuer TEXT NOT NULL,
     issue_date TEXT NOT NULL,
     expiry_date TEXT NOT NULL,
-    verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'verified', 'rejected', 'needs_correction')),
+    verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('draft', 'pending', 'submitted', 'under_review', 'needs_correction', 'verified', 'rejected')),
     document_path TEXT
+);
+
+CREATE TABLE IF NOT EXISTS factory_infrastructure (
+    factory_id TEXT PRIMARY KEY REFERENCES factories(id) ON DELETE CASCADE,
+    floor_area_sqft INTEGER,
+    warehouse_facilities INTEGER NOT NULL DEFAULT 0,
+    warehouse_details TEXT,
+    generator_backup INTEGER NOT NULL DEFAULT 0,
+    generator_capacity TEXT,
+    fire_safety_system INTEGER NOT NULL DEFAULT 0,
+    fire_safety_details TEXT,
+    etp_facility INTEGER NOT NULL DEFAULT 0,
+    etp_capacity TEXT,
+    waste_management INTEGER NOT NULL DEFAULT 0,
+    waste_details TEXT,
+    medical_facilities INTEGER NOT NULL DEFAULT 0,
+    canteen_facilities INTEGER NOT NULL DEFAULT 0,
+    worker_safety_facilities TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS factory_gallery (
+    id TEXT PRIMARY KEY,
+    factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+    category TEXT NOT NULL,
+    file_id TEXT,
+    image_url TEXT NOT NULL,
+    caption TEXT,
+    is_featured INTEGER NOT NULL DEFAULT 0,
+    is_cover INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    width INTEGER,
+    height INTEGER,
+    size_bytes INTEGER,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS factory_documents (
+    id TEXT PRIMARY KEY,
+    factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+    document_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    is_private INTEGER NOT NULL DEFAULT 1,
+    verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('draft', 'pending', 'submitted', 'under_review', 'needs_correction', 'verified', 'rejected')),
+    admin_remarks TEXT,
+    uploaded_by TEXT,
+    verified_by TEXT,
+    verified_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS factory_verification_logs (
+    id TEXT PRIMARY KEY,
+    factory_id TEXT NOT NULL REFERENCES factories(id) ON DELETE CASCADE,
+    actor_id TEXT NOT NULL,
+    actor_name TEXT NOT NULL,
+    action TEXT NOT NULL,
+    previous_status TEXT,
+    new_status TEXT,
+    target_type TEXT NOT NULL CHECK (target_type IN ('factory', 'certification', 'document')),
+    target_id TEXT NOT NULL,
+    remarks TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS uploaded_files (
+    id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    factory_id TEXT,
+    purpose TEXT NOT NULL,
+    is_private INTEGER NOT NULL DEFAULT 0,
+    original_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS suppliers (
@@ -114,7 +264,7 @@ CREATE TABLE IF NOT EXISTS buyer_requests (
     currency TEXT NOT NULL DEFAULT 'USD',
     delivery_date TEXT NOT NULL,
     destination_market TEXT NOT NULL,
-    required_capabilities TEXT NOT NULL DEFAULT '[]', -- JSON array
+    required_capabilities TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'under_review', 'awarded', 'closed')),
     attachment_url TEXT,
     quotation_count INTEGER NOT NULL DEFAULT 0,
@@ -176,7 +326,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     currency TEXT NOT NULL DEFAULT 'BDT',
     deadline TEXT NOT NULL,
     description TEXT NOT NULL,
-    requirements TEXT NOT NULL DEFAULT '[]', -- JSON array
+    requirements TEXT NOT NULL DEFAULT '[]',
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'closed', 'draft')),
     created_at TEXT NOT NULL
 );
@@ -213,7 +363,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     actor_id TEXT NOT NULL,
     actor_name TEXT NOT NULL,
     action TEXT NOT NULL,
-    entity_type TEXT NOT NULL CHECK (entity_type IN ('factory', 'supplier', 'user', 'rfq', 'job', 'certification')),
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('factory', 'supplier', 'user', 'rfq', 'job', 'certification', 'document')),
     entity_id TEXT NOT NULL,
     details TEXT,
     created_at TEXT NOT NULL
@@ -233,10 +383,17 @@ CREATE TABLE IF NOT EXISTS industry_insights (
 );
 
 CREATE INDEX IF NOT EXISTS idx_factories_district ON factories(district);
+CREATE INDEX IF NOT EXISTS idx_factories_owner ON factories(owner_id);
 CREATE INDEX IF NOT EXISTS idx_factories_verification ON factories(verification_status);
+CREATE INDEX IF NOT EXISTS idx_factories_reg_no ON factories(registration_number);
+CREATE INDEX IF NOT EXISTS idx_factory_products_factory ON factory_products(factory_id);
 CREATE INDEX IF NOT EXISTS idx_factory_capabilities_factory ON factory_capabilities(factory_id);
 CREATE INDEX IF NOT EXISTS idx_factory_machinery_factory ON factory_machinery(factory_id);
+CREATE INDEX IF NOT EXISTS idx_factory_certifications_factory ON factory_certifications(factory_id);
 CREATE INDEX IF NOT EXISTS idx_certifications_factory ON certifications(factory_id);
+CREATE INDEX IF NOT EXISTS idx_factory_gallery_factory ON factory_gallery(factory_id);
+CREATE INDEX IF NOT EXISTS idx_factory_documents_factory ON factory_documents(factory_id);
+CREATE INDEX IF NOT EXISTS idx_factory_verification_logs_factory ON factory_verification_logs(factory_id);
 CREATE INDEX IF NOT EXISTS idx_suppliers_category ON suppliers(category);
 CREATE INDEX IF NOT EXISTS idx_supplier_products_supplier ON supplier_products(supplier_id);
 CREATE INDEX IF NOT EXISTS idx_buyer_requests_status ON buyer_requests(status);

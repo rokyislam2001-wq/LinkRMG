@@ -29,10 +29,23 @@ export interface BootstrapPayload {
   savedFactoryIds: string[];
 }
 
+function getActiveUserId(): string | undefined {
+  try {
+    const raw = localStorage.getItem('loomatrix_active_user_v1');
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    return typeof parsed?.id === 'string' ? parsed.id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
+  const userId = getActiveUserId();
   const res = await fetch(url, {
     headers: {
       'Content-Type': 'application/json',
+      ...(userId ? { 'x-user-id': userId } : {}),
       ...(options?.headers || {}),
     },
     ...options,
@@ -113,6 +126,53 @@ export const ApiClient = {
       }
     ),
 
+  checkDuplicateFactory: (params: {
+    name?: string;
+    registrationNumber?: string;
+    district?: string;
+    excludeId?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params.name) qs.set('name', params.name);
+    if (params.registrationNumber) qs.set('registrationNumber', params.registrationNumber);
+    if (params.district) qs.set('district', params.district);
+    if (params.excludeId) qs.set('excludeId', params.excludeId);
+    return request<{ isDuplicate: boolean; reason?: string }>(`/api/factories/check-duplicate?${qs.toString()}`);
+  },
+
+  uploadFile: (payload: {
+    filename: string;
+    mimeType: string;
+    dataBase64: string;
+    purpose: string;
+    isPrivate: boolean;
+    factoryId?: string;
+    userId?: string;
+  }) =>
+    request<{
+      id: string;
+      ownerId: string;
+      purpose: string;
+      isPrivate: boolean;
+      originalName: string;
+      mimeType: string;
+      sizeBytes: number;
+      url: string;
+      createdAt: string;
+    }>('/api/uploads', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getPrivateFileUrl: (fileId: string, download = false) => {
+    const uid = getActiveUserId();
+    const qs = new URLSearchParams();
+    if (uid) qs.set('userId', uid);
+    if (download) qs.set('download', '1');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return `/api/files/private/${encodeURIComponent(fileId)}${suffix}`;
+  },
+
   createFactory: (factory: Factory, actor?: { id?: string; fullName?: string }) =>
     request<{ factory: Factory; auditLog: AuditLog }>('/api/factories', {
       method: 'POST',
@@ -136,6 +196,36 @@ export const ApiClient = {
       {
         method: 'PATCH',
         body: JSON.stringify({ status, auditNote, actor }),
+      }
+    ),
+
+  verifyCertification: (
+    factoryId: string,
+    certId: string,
+    status: VerificationStatus,
+    remarks?: string,
+    actor?: { id?: string; fullName?: string }
+  ) =>
+    request<{ updatedAt: string; auditLog: AuditLog; notification: NotificationItem | null }>(
+      `/api/factories/${encodeURIComponent(factoryId)}/certifications/${encodeURIComponent(certId)}/verification`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status, remarks, actor }),
+      }
+    ),
+
+  verifyFactoryDocument: (
+    factoryId: string,
+    docId: string,
+    status: VerificationStatus,
+    remarks?: string,
+    actor?: { id?: string; fullName?: string }
+  ) =>
+    request<{ updatedAt: string; auditLog: AuditLog; notification: NotificationItem | null }>(
+      `/api/factories/${encodeURIComponent(factoryId)}/documents/${encodeURIComponent(docId)}/verification`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ status, remarks, actor }),
       }
     ),
 

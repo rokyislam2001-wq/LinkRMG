@@ -7,6 +7,7 @@ import { Footer } from './components/common/Footer';
 import { HomePage } from './pages/HomePage';
 import { FactoryDirectoryPage } from './pages/FactoryDirectoryPage';
 import { FactoryDetailPage } from './pages/FactoryDetailPage';
+import { FactoryRegisterPage } from './pages/FactoryRegisterPage';
 import { SupplierDirectoryPage } from './pages/SupplierDirectoryPage';
 import { RfqPage } from './pages/RfqPage';
 import { JobsPage } from './pages/JobsPage';
@@ -35,6 +36,8 @@ export const App: React.FC = () => {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/factories" element={<FactoryDirectoryPage />} />
+          <Route path="/factories/register" element={<FactoryRegisterPage />} />
+          <Route path="/factories/edit/:id" element={<FactoryRegisterPage />} />
           <Route path="/factories/:slug" element={<FactoryDetailPage />} />
           <Route path="/suppliers" element={<SupplierDirectoryPage />} />
           <Route path="/rfqs" element={<RfqPage />} />

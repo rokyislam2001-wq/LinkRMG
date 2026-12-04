@@ -26,7 +26,22 @@ export const VerificationBadge: React.FC<VerificationBadgeProps> = ({
           <span>Verified Profile</span>
         </span>
       );
+    case 'draft':
+      return (
+        <span className={cn('inline-flex items-center gap-1.5 rounded-full bg-gray-100 text-gray-700 border border-gray-300', sizeClasses, className)}>
+          {showIcon && <Clock className="w-3.5 h-3.5 text-gray-500" />}
+          <span>Draft</span>
+        </span>
+      );
+    case 'submitted':
+      return (
+        <span className={cn('inline-flex items-center gap-1.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-300', sizeClasses, className)}>
+          {showIcon && <Clock className="w-3.5 h-3.5 text-indigo-600" />}
+          <span>Submitted</span>
+        </span>
+      );
     case 'pending':
+    case 'under_review':
       return (
         <span className={cn('inline-flex items-center gap-1.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300', sizeClasses, className)}>
           {showIcon && <Clock className="w-3.5 h-3.5 text-amber-600" />}
@@ -37,14 +52,14 @@ export const VerificationBadge: React.FC<VerificationBadgeProps> = ({
       return (
         <span className={cn('inline-flex items-center gap-1.5 rounded-full bg-sky-50 text-sky-800 border border-sky-300', sizeClasses, className)}>
           {showIcon && <AlertTriangle className="w-3.5 h-3.5 text-sky-600" />}
-          <span>Correction Needed</span>
+          <span>Changes Requested</span>
         </span>
       );
     case 'rejected':
       return (
         <span className={cn('inline-flex items-center gap-1.5 rounded-full bg-rose-50 text-rose-800 border border-rose-300', sizeClasses, className)}>
           {showIcon && <XCircle className="w-3.5 h-3.5 text-rose-600" />}
-          <span>Not Verified</span>
+          <span>Rejected</span>
         </span>
       );
     default:

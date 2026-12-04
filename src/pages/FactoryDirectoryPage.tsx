@@ -59,9 +59,12 @@ export const FactoryDirectoryPage: React.FC = () => {
     setCurrentPage(1);
   };
 
-  // Filter & Sort Logic
+  // Filter & Sort Logic (exclude unsubmitted drafts & rejected profiles from public directory)
   const filteredFactories = useMemo(() => {
     return factories.filter(f => {
+      if (f.verificationStatus === 'draft' || f.verificationStatus === 'rejected') {
+        return false;
+      }
       // Search
       if (filters.search) {
         const query = filters.search.toLowerCase();
@@ -93,7 +96,9 @@ export const FactoryDirectoryPage: React.FC = () => {
 
       // MOQ
       if (filters.maxMoq < 10000) {
-        const minFactoryMoq = Math.min(...f.capabilities.map(c => c.minimumOrderQuantity));
+        const minFactoryMoq = f.capabilities.length > 0
+          ? Math.min(...f.capabilities.map(c => c.minimumOrderQuantity))
+          : 0;
         if (minFactoryMoq > filters.maxMoq) {
           return false;
         }
@@ -115,8 +120,8 @@ export const FactoryDirectoryPage: React.FC = () => {
         return capB - capA;
       }
       if (filters.sortBy === 'moq_asc') {
-        const moqA = Math.min(...a.capabilities.map(c => c.minimumOrderQuantity));
-        const moqB = Math.min(...b.capabilities.map(c => c.minimumOrderQuantity));
+        const moqA = a.capabilities.length > 0 ? Math.min(...a.capabilities.map(c => c.minimumOrderQuantity)) : Number.MAX_SAFE_INTEGER;
+        const moqB = b.capabilities.length > 0 ? Math.min(...b.capabilities.map(c => c.minimumOrderQuantity)) : Number.MAX_SAFE_INTEGER;
         return moqA - moqB;
       }
       if (filters.sortBy === 'score_desc') {

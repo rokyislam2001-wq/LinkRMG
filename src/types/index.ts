@@ -1,6 +1,13 @@
 export type UserRole = 'factory' | 'buyer' | 'supplier' | 'professional' | 'admin';
 
-export type VerificationStatus = 'pending' | 'verified' | 'rejected' | 'needs_correction';
+export type VerificationStatus =
+  | 'draft'
+  | 'pending'
+  | 'submitted'
+  | 'under_review'
+  | 'needs_correction'
+  | 'verified'
+  | 'rejected';
 
 export type AccountStatus = 'active' | 'suspended' | 'pending';
 
@@ -29,35 +36,179 @@ export type ManufacturingType =
   | 'Children & Babywear'
   | 'Home Textile';
 
+export type ProductionSector =
+  | 'Knit'
+  | 'Woven'
+  | 'Sweater'
+  | 'Denim'
+  | 'Textile'
+  | 'Dyeing'
+  | 'Printing'
+  | 'Embroidery';
+
 export interface FactoryCapability {
   id: string;
   factoryId: string;
   productCategory: string;
+  sectorType?: ProductionSector | string;
   monthlyCapacity: number;
-  capacityUnit: string; // e.g., 'pcs', 'dozens'
+  capacityUnit: string; // e.g., 'pcs', 'dozens', 'kg', 'yards'
   minimumOrderQuantity: number;
   leadTimeDays: number;
+  productionLines?: number;
+  workersAssigned?: number;
+  machinesAssigned?: number;
+  workingShifts?: number;
+  exportCountries?: string[];
+  sampleDevelopment?: boolean;
+  customManufacturing?: boolean;
 }
 
 export interface FactoryMachinery {
   id: string;
   factoryId: string;
   machineType: string;
+  category?: string;
+  brand?: string;
+  model?: string;
   brandModel?: string;
   quantity: number;
+  countryOfOrigin?: string;
+  installationYear?: number;
   operationalStatus: 'Operational' | 'Maintenance' | 'Standby';
+  photoUrl?: string;
+  photoFileId?: string;
+  description?: string;
   notes?: string;
 }
 
 export interface Certification {
   id: string;
   factoryId: string;
-  certificationType: 'BSCI' | 'OEKO-TEX Standard 100' | 'WRAP' | 'GOTS' | 'ISO 9001' | 'ISO 14001' | 'LEED Certified' | 'SEDEX SMETA' | 'RCS' | 'HIGG Index';
+  certificationType:
+    | 'BSCI'
+    | 'SEDEX / SMETA'
+    | 'SEDEX SMETA'
+    | 'WRAP'
+    | 'OEKO-TEX Standard 100'
+    | 'OEKO-TEX'
+    | 'GOTS'
+    | 'ISO 9001'
+    | 'ISO 14001'
+    | 'ISO 45001'
+    | 'SA8000'
+    | 'GRS'
+    | 'RCS'
+    | 'Accord / RSC Safety'
+    | 'LEED Certified'
+    | 'HIGG Index'
+    | (string & {});
+  certificationName?: string;
+  isCustom?: boolean;
+  certificateNumber?: string;
   issuer: string;
   issueDate: string;
   expiryDate: string;
   verificationStatus: VerificationStatus;
   documentPath?: string;
+  pdfFileId?: string;
+  pdfUrl?: string;
+  imageFileId?: string;
+  imageUrl?: string;
+  notes?: string;
+  adminRemarks?: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
+}
+
+export type GalleryCategory =
+  | 'Factory Exterior'
+  | 'Production Floor'
+  | 'Sewing Section'
+  | 'Cutting Section'
+  | 'Finishing Section'
+  | 'Quality Control'
+  | 'Warehouse'
+  | 'Machinery'
+  | 'Office & Administration'
+  | 'Worker Facilities'
+  | 'Fire Safety'
+  | 'Other Photos';
+
+export interface FactoryGalleryItem {
+  id: string;
+  factoryId: string;
+  category: GalleryCategory;
+  fileId?: string;
+  imageUrl: string;
+  caption?: string;
+  isFeatured: boolean;
+  isCover: boolean;
+  sortOrder: number;
+  width?: number;
+  height?: number;
+  sizeBytes?: number;
+  createdAt?: string;
+}
+
+export type DocumentType =
+  | 'Trade License'
+  | 'Factory Registration Certificate'
+  | 'Export Registration Certificate (ERC)'
+  | 'Import Registration Certificate (IRC)'
+  | 'Fire License'
+  | 'Environmental Clearance Certificate'
+  | 'Building Approval / Occupancy Documents'
+  | 'Other Compliance Documents';
+
+export interface FactoryDocument {
+  id: string;
+  factoryId: string;
+  documentType: DocumentType;
+  title: string;
+  fileId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  isPrivate: boolean;
+  verificationStatus: VerificationStatus;
+  adminRemarks?: string;
+  uploadedBy?: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  createdAt: string;
+}
+
+export interface FactoryInfrastructure {
+  factoryId: string;
+  floorAreaSqft?: number;
+  warehouseFacilities: boolean;
+  warehouseDetails?: string;
+  generatorBackup: boolean;
+  generatorCapacity?: string;
+  fireSafetySystem: boolean;
+  fireSafetyDetails?: string;
+  etpFacility: boolean;
+  etpCapacity?: string;
+  wasteManagement: boolean;
+  wasteDetails?: string;
+  medicalFacilities: boolean;
+  canteenFacilities: boolean;
+  workerSafetyFacilities?: string;
+}
+
+export interface FactoryVerificationLog {
+  id: string;
+  factoryId: string;
+  actorId: string;
+  actorName: string;
+  action: string;
+  previousStatus?: string;
+  newStatus?: string;
+  targetType: 'factory' | 'certification' | 'document';
+  targetId: string;
+  remarks?: string;
+  createdAt: string;
 }
 
 export interface Factory {
@@ -67,23 +218,46 @@ export interface Factory {
   slug: string;
   tagline: string;
   description: string;
+  registrationNumber?: string;
+  ownershipType?: string;
+  factoryType?: string;
   address: string;
+  division?: string;
   district: string; // Dhaka, Gazipur, Narayanganj, Chattogram, Mymensingh, etc.
+  upazila?: string;
   industrialArea?: string; // Ashulia, Mirpur, Konabari, Kanchpur, CEPZ, DEPZ, etc.
+  googleMapsUrl?: string;
   manufacturingTypes: ManufacturingType[];
   yearEstablished: number;
   totalWorkers: number;
+  buildingAreaSqft?: number;
+  authorizedPersonName?: string;
+  authorizedPersonDesignation?: string;
   complianceScore: number; // 0 - 100
+  completionPercentage?: number;
   website?: string;
   contactEmail: string;
   contactPhone: string;
   verificationStatus: VerificationStatus;
+  adminRemarks?: string;
   coverImage: string;
   logoUrl?: string;
+  introVideoUrl?: string;
+  profilePdfUrl?: string;
+  brochureUrl?: string;
+  productionLines?: number;
+  workingShifts?: number;
+  exportCountries?: string[];
+  sampleDevelopment?: boolean;
+  customManufacturing?: boolean;
   images?: string[];
   capabilities: FactoryCapability[];
   machinery: FactoryMachinery[];
   certifications: Certification[];
+  infrastructure?: FactoryInfrastructure;
+  gallery?: FactoryGalleryItem[];
+  documents?: FactoryDocument[];
+  verificationLogs?: FactoryVerificationLog[];
   createdAt: string;
   updatedAt: string;
 }

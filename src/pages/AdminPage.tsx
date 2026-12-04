@@ -27,6 +27,8 @@ import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 import { VerificationBadge, ComplianceScoreBadge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
+import { FactoryReviewModal } from '../components/admin/FactoryReviewModal';
+import { getCertificationExpiryInfo } from '../lib/factoryConstants';
 import {
   AccountStatus,
   BuyerRequest,
@@ -50,6 +52,9 @@ const DEFAULT_AUDIT_NOTES: Record<VerificationStatus, string> = {
   needs_correction: 'Please re-upload clearer documentation with valid registration and expiry dates.',
   rejected: 'Does not meet LinkRMG verification criteria at this time.',
   pending: 'Moved back to pending desk review.',
+  draft: 'Moved back to factory draft status.',
+  submitted: 'Marked as submitted for compliance queue.',
+  under_review: 'Assigned to active LinkRMG compliance desk review.',
 };
 
 const ROLE_BADGE_STYLES: Record<UserRole, string> = {
@@ -79,6 +84,8 @@ export const AdminPage: React.FC = () => {
     auditLogs,
     isDbConnected,
     updateFactoryVerification,
+    verifyCertification,
+    verifyFactoryDocument,
     updateSupplierVerification,
     updateRfqStatus,
     updateJobStatus,
@@ -112,6 +119,12 @@ export const AdminPage: React.FC = () => {
   const [targetStatus, setTargetStatus] = useState<VerificationStatus>('verified');
   const [auditNote, setAuditNote] = useState('');
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [reviewFactoryId, setReviewFactoryId] = useState<string | null>(null);
+
+  const reviewFactory = useMemo(
+    () => (reviewFactoryId ? factories.find((f) => f.id === reviewFactoryId) || null : null),
+    [reviewFactoryId, factories]
+  );
 
   const showBanner = (type: 'success' | 'error', text: string) => {
     setBanner({ type, text });
@@ -120,7 +133,13 @@ export const AdminPage: React.FC = () => {
 
   // Derived metrics
   const pendingFactories = useMemo(
-    () => factories.filter((f) => f.verificationStatus === 'pending'),
+    () =>
+      factories.filter(
+        (f) =>
+          f.verificationStatus === 'pending' ||
+          f.verificationStatus === 'submitted' ||
+          f.verificationStatus === 'under_review'
+      ),
     [factories]
   );
   const verifiedFactoriesCount = useMemo(
@@ -683,10 +702,13 @@ export const AdminPage: React.FC = () => {
                   className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
                 >
                   <option value="all">All Statuses</option>
+                  <option value="submitted">Submitted</option>
+                  <option value="under_review">Under Review</option>
                   <option value="pending">Pending</option>
+                  <option value="needs_correction">Changes Requested</option>
                   <option value="verified">Verified</option>
-                  <option value="needs_correction">Needs Correction</option>
                   <option value="rejected">Rejected</option>
+                  <option value="draft">Draft</option>
                 </select>
               </div>
             </div>
@@ -727,14 +749,25 @@ export const AdminPage: React.FC = () => {
                       <td className="p-3">
                         <div className="flex flex-wrap gap-1 max-w-xs">
                           {fac.certifications.length > 0 ? (
-                            fac.certifications.map((c) => (
-                              <span
-                                key={c.id}
-                                className="text-[10px] bg-gray-100 text-gray-800 px-2 py-0.5 rounded font-medium"
-                              >
-                                {c.certificationType}
-                              </span>
-                            ))
+                            fac.certifications.map((c) => {
+                              const exp = getCertificationExpiryInfo(c.expiryDate);
+                              const isAlert = exp.status === 'Expired' || exp.status === 'Expiring Soon';
+                              return (
+                                <span
+                                  key={c.id}
+                                  className={`text-[10px] px-2 py-0.5 rounded font-medium border ${
+                                    isAlert
+                                      ? 'bg-amber-50 text-amber-900 border-amber-300'
+                                      : c.verificationStatus === 'verified'
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      : 'bg-gray-100 text-gray-800 border-gray-200'
+                                  }`}
+                                >
+                                  {c.certificationName || c.certificationType}
+                                  {isAlert ? ` (${exp.status})` : ''}
+                                </span>
+                              );
+                            })
                           ) : (
                             <span className="text-gray-400">None submitted</span>
                           )}
@@ -745,6 +778,12 @@ export const AdminPage: React.FC = () => {
                       </td>
                       <td className="p-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => setReviewFactoryId(fac.id)}
+                            className="px-2.5 py-1.5 rounded-lg bg-rmg-900 hover:bg-rmg-800 text-white font-bold"
+                          >
+                            Review Docs
+                          </button>
                           {fac.verificationStatus !== 'verified' && (
                             <button
                               onClick={() => openVerificationModal({ kind: 'factory', item: fac }, 'verified')}
@@ -1276,6 +1315,8 @@ export const AdminPage: React.FC = () => {
                 >
                   <option value="all">All Entities</option>
                   <option value="factory">Factory</option>
+                  <option value="certification">Certification</option>
+                  <option value="document">Document</option>
                   <option value="supplier">Supplier</option>
                   <option value="user">User</option>
                   <option value="rfq">RFQ</option>
@@ -1313,6 +1354,24 @@ export const AdminPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Detailed Factory Document & Certification Review Modal */}
+      <FactoryReviewModal
+        factory={reviewFactory}
+        onClose={() => setReviewFactoryId(null)}
+        onVerifyFactory={(factoryId, status, remarks) => {
+          updateFactoryVerification(factoryId, status, remarks);
+          showBanner('success', `Factory status updated to ${status.replace('_', ' ')}.`);
+        }}
+        onVerifyCertification={async (factoryId, certId, status, remarks) => {
+          await verifyCertification(factoryId, certId, status, remarks);
+          showBanner('success', `Certification marked as ${status.replace('_', ' ')}.`);
+        }}
+        onVerifyDocument={async (factoryId, docId, status, remarks) => {
+          await verifyFactoryDocument(factoryId, docId, status, remarks);
+          showBanner('success', `Document marked as ${status.replace('_', ' ')}.`);
+        }}
+      />
 
       {/* Shared Verification Action Modal */}
       <Modal

@@ -34,8 +34,12 @@ interface DataContextType {
 
   // Factory actions
   addFactory: (factory: Omit<Factory, 'id' | 'createdAt' | 'updatedAt'>) => Factory;
+  saveFactoryWizard: (factory: Factory, isNew: boolean) => Promise<{ ok: boolean; factory?: Factory; error?: string }>;
   updateFactory: (factory: Factory) => void;
   updateFactoryVerification: (factoryId: string, status: VerificationStatus, auditNote?: string) => void;
+  verifyCertification: (factoryId: string, certId: string, status: VerificationStatus, remarks?: string) => Promise<void>;
+  verifyFactoryDocument: (factoryId: string, docId: string, status: VerificationStatus, remarks?: string) => Promise<void>;
+  refreshData: () => Promise<void>;
 
   // Supplier actions
   addSupplier: (supplier: Omit<Supplier, 'id' | 'createdAt'>) => Supplier;
@@ -91,7 +95,38 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const factoryUpdateTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  // Bootstrap all data from SQLite API on mount
+  const refreshData = async () => {
+    try {
+      const data = await ApiClient.getBootstrap(currentUser?.id);
+      setIsDbConnected(true);
+      setFactories(data.factories);
+      setSuppliers(data.suppliers);
+      setBuyerRequests(data.buyerRequests);
+      setQuotations(data.quotations);
+      setInquiries(data.inquiries);
+      setJobs(data.jobs);
+      setApplications(data.applications);
+      setNotifications(data.notifications);
+      setAuditLogs(data.auditLogs);
+      setInsights(data.insights);
+      if (currentUser) {
+        setSavedFactoryIds(data.savedFactoryIds);
+      }
+
+      StorageRepository.saveFactories(data.factories);
+      StorageRepository.saveSuppliers(data.suppliers);
+      StorageRepository.saveRFQs(data.buyerRequests);
+      StorageRepository.saveQuotations(data.quotations);
+      StorageRepository.saveInquiries(data.inquiries);
+      StorageRepository.saveJobs(data.jobs);
+      StorageRepository.saveApplications(data.applications);
+      StorageRepository.saveNotifications(data.notifications);
+    } catch {
+      setIsDbConnected(false);
+    }
+  };
+
+  // Bootstrap all data from SQLite API on mount and whenever user/role changes (for RBAC views)
   useEffect(() => {
     let active = true;
     ApiClient.getBootstrap(currentUser?.id)
@@ -128,7 +163,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       active = false;
     };
-  }, []);
+  }, [currentUser?.id, currentUser?.role]);
 
   // Load saved factories when currentUser changes
   useEffect(() => {
@@ -219,6 +254,103 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
     return newFactory;
+  };
+
+  const saveFactoryWizard = async (
+    factory: Factory,
+    isNew: boolean
+  ): Promise<{ ok: boolean; factory?: Factory; error?: string }> => {
+    const actor = { id: currentUser?.id || factory.ownerId || 'unknown', fullName: currentUser?.fullName || 'Factory Owner' };
+    try {
+      if (isNew) {
+        const res = await ApiClient.createFactory(factory, actor);
+        const saved = res.factory;
+        saveAllFactories([saved, ...factories.filter((f) => f.id !== saved.id)]);
+        if (res.auditLog) {
+          setAuditLogs((prev) => [res.auditLog, ...prev]);
+        }
+        return { ok: true, factory: saved };
+      } else {
+        const saved = await ApiClient.updateFactory(factory);
+        saveAllFactories(factories.map((f) => (f.id === saved.id ? saved : f)));
+        return { ok: true, factory: saved };
+      }
+    } catch (err: any) {
+      if (typeof err?.status === 'number') {
+        return { ok: false, error: err.message || 'Validation or permission error while saving factory.' };
+      }
+      // Offline / static Vercel fallback
+      const now = new Date().toISOString();
+      const fallbackFactory: Factory = {
+        ...factory,
+        verificationStatus: factory.verificationStatus === 'draft' ? 'draft' : 'submitted',
+        updatedAt: now,
+      };
+      if (isNew) {
+        saveAllFactories([fallbackFactory, ...factories.filter((f) => f.id !== fallbackFactory.id)]);
+      } else {
+        saveAllFactories(factories.map((f) => (f.id === fallbackFactory.id ? fallbackFactory : f)));
+      }
+      return { ok: true, factory: fallbackFactory };
+    }
+  };
+
+  const verifyCertification = async (
+    factoryId: string,
+    certId: string,
+    status: VerificationStatus,
+    remarks?: string
+  ) => {
+    const actor = { id: currentUser?.id || 'user-admin-1', fullName: currentUser?.fullName || 'Administrator' };
+    const updated = factories.map((f) =>
+      f.id === factoryId
+        ? {
+            ...f,
+            certifications: f.certifications.map((c) =>
+              c.id === certId ? { ...c, verificationStatus: status, adminRemarks: remarks } : c
+            ),
+          }
+        : f
+    );
+    saveAllFactories(updated);
+
+    try {
+      const res = await ApiClient.verifyCertification(factoryId, certId, status, remarks, actor);
+      if (res.auditLog) setAuditLogs((prev) => [res.auditLog, ...prev]);
+      if (res.notification) saveAllNotifications([res.notification, ...notifications]);
+      await refreshData();
+    } catch {
+      // fallback already applied to local state
+    }
+  };
+
+  const verifyFactoryDocument = async (
+    factoryId: string,
+    docId: string,
+    status: VerificationStatus,
+    remarks?: string
+  ) => {
+    const actor = { id: currentUser?.id || 'user-admin-1', fullName: currentUser?.fullName || 'Administrator' };
+    const updated = factories.map((f) =>
+      f.id === factoryId
+        ? {
+            ...f,
+            documents: (f.documents || []).map((d) =>
+              d.id === docId ? { ...d, verificationStatus: status, adminRemarks: remarks } : d
+            ),
+          }
+        : f
+    );
+    saveAllFactories(updated);
+
+    try {
+      const res = await ApiClient.verifyFactoryDocument(factoryId, docId, status, remarks, actor);
+      if (res.auditLog) setAuditLogs((prev) => [res.auditLog, ...prev]);
+      if (res.notification) saveAllNotifications([res.notification, ...notifications]);
+      await refreshData();
+    } catch {
+      // fallback already applied to local state
+    }
   };
 
   const updateFactory = (factory: Factory) => {
@@ -655,8 +787,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         insights,
         isDbConnected,
         addFactory,
+        saveFactoryWizard,
         updateFactory,
         updateFactoryVerification,
+        verifyCertification,
+        verifyFactoryDocument,
+        refreshData,
         addSupplier,
         addSupplierProduct,
         updateSupplierVerification,

@@ -227,6 +227,15 @@ export const Navbar: React.FC = () => {
                         >
                           Open Dashboard
                         </Link>
+                        {(role === 'factory' || role === 'admin') && (
+                          <Link
+                            to="/factories/register"
+                            onClick={() => setRoleSwitcherOpen(false)}
+                            className="block px-4 py-2 text-xs text-emerald-800 hover:bg-emerald-50 font-bold"
+                          >
+                            Register New Factory
+                          </Link>
+                        )}
                         <Link
                           to="/signup"
                           onClick={() => setRoleSwitcherOpen(false)}
