@@ -27,3 +27,59 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #8eaFA0;
 }
+
+/* Brand Logo Animations */
+@keyframes logoShimmerSweep {
+  0% {
+    transform: translateX(-160%) skewX(-22deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  45%, 100% {
+    transform: translateX(260%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.animate-logo-shimmer {
+  animation: logoShimmerSweep 4.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-logo-shimmer {
+    animation: none;
+  }
+}
+
+/* Hide scrollbars while keeping scroll/drag functionality */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Smooth fade-slide entrance for cycling facility snapshot */
+@keyframes snapshotEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-snapshot-enter {
+  animation: snapshotEnter 0.42s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-snapshot-enter {
+    animation: none;
+  }
+}

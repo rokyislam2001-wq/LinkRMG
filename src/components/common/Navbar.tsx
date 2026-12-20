@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { 
   Building2, 
@@ -29,6 +29,49 @@ export const Navbar: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
   const [roleSwitcherOpen, setRoleSwitcherOpen] = useState(false);
+
+  const notifRef = useRef<HTMLDivElement>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  // Close dropdowns when clicking outside or pressing Escape
+  useEffect(() => {
+    if (!notifDropdownOpen && !roleSwitcherOpen) return;
+
+    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+
+      if (notifDropdownOpen && notifRef.current && !notifRef.current.contains(target)) {
+        setNotifDropdownOpen(false);
+      }
+      if (roleSwitcherOpen && userMenuRef.current && !userMenuRef.current.contains(target)) {
+        setRoleSwitcherOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setNotifDropdownOpen(false);
+        setRoleSwitcherOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [notifDropdownOpen, roleSwitcherOpen]);
+
+  // Close dropdowns on route change
+  useEffect(() => {
+    setNotifDropdownOpen(false);
+    setRoleSwitcherOpen(false);
+  }, [location.pathname]);
 
   // User-specific unread notifications
   const userNotifications = notifications.filter(n => !currentUser || n.userId === currentUser.id);
@@ -131,11 +174,15 @@ export const Navbar: React.FC = () => {
             )}
 
             {/* Notifications Dropdown */}
-            <div className="relative">
+            <div ref={notifRef} className="relative">
               <button 
-                onClick={() => setNotifDropdownOpen(!notifDropdownOpen)}
+                onClick={() => {
+                  setNotifDropdownOpen(prev => !prev);
+                  setRoleSwitcherOpen(false);
+                }}
                 className="relative p-2 rounded-lg text-rmg-200 hover:text-white hover:bg-rmg-800 transition-colors"
                 aria-label="View notifications"
+                aria-expanded={notifDropdownOpen}
               >
                 <Bell className="w-5 h-5" />
                 {unreadCount > 0 && (
@@ -196,10 +243,15 @@ export const Navbar: React.FC = () => {
                 </Link>
 
                 {/* Role dropdown for profile */}
-                <div className="relative">
+                <div ref={userMenuRef} className="relative">
                   <button
-                    onClick={() => setRoleSwitcherOpen(!roleSwitcherOpen)}
+                    onClick={() => {
+                      setRoleSwitcherOpen(prev => !prev);
+                      setNotifDropdownOpen(false);
+                    }}
                     className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-rmg-800 transition-colors text-xs text-left"
+                    aria-label="User menu"
+                    aria-expanded={roleSwitcherOpen}
                   >
                     <img
                       src={currentUser.avatarUrl || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80"}
