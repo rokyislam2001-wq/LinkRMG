@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isStaffRole } from './rbac.mjs';
 
 export const ALLOWED_FACTORY_STATUSES = new Set([
   'draft',
@@ -8,9 +9,17 @@ export const ALLOWED_FACTORY_STATUSES = new Set([
   'needs_correction',
   'verified',
   'rejected',
+  'suspended',
 ]);
 
-export const ADMIN_ONLY_STATUSES = new Set(['under_review', 'needs_correction', 'verified', 'rejected', 'pending']);
+export const ADMIN_ONLY_STATUSES = new Set([
+  'under_review',
+  'needs_correction',
+  'verified',
+  'rejected',
+  'pending',
+  'suspended',
+]);
 
 function parseJson(value, fallback) {
   if (!value) return fallback;
@@ -61,10 +70,29 @@ export function computeFactoryCompletion(f) {
 
 export function migrateFactoryTables(db) {
   const facTable = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='factories'").get();
-  if (facTable && (!facTable.sql.includes("'under_review'") || !facTable.sql.includes('registration_number'))) {
+  if (
+    facTable &&
+    (!facTable.sql.includes("'under_review'") ||
+      !facTable.sql.includes('registration_number') ||
+      !facTable.sql.includes("'suspended'"))
+  ) {
     db.exec('PRAGMA foreign_keys = OFF');
     db.exec('BEGIN IMMEDIATE');
     try {
+      const cols = db.prepare('PRAGMA table_info(factories)').all().map((c) => c.name);
+      const copyCols = [
+        'id', 'owner_id', 'name', 'slug', 'tagline', 'description', 'registration_number',
+        'ownership_type', 'factory_type', 'address', 'division', 'district', 'upazila',
+        'industrial_area', 'google_maps_url', 'manufacturing_types', 'year_established',
+        'total_workers', 'building_area_sqft', 'authorized_person_name',
+        'authorized_person_designation', 'compliance_score', 'completion_percentage',
+        'website', 'contact_email', 'contact_phone', 'verification_status', 'admin_remarks',
+        'cover_image', 'logo_url', 'intro_video_url', 'profile_pdf_url', 'brochure_url',
+        'production_lines', 'working_shifts', 'export_countries', 'sample_development',
+        'custom_manufacturing', 'images', 'created_at', 'updated_at',
+      ].filter((c) => cols.includes(c));
+      const colList = copyCols.join(', ');
+
       db.exec(`
         CREATE TABLE factories_v2 (
           id TEXT PRIMARY KEY,
@@ -93,8 +121,13 @@ export function migrateFactoryTables(db) {
           website TEXT,
           contact_email TEXT NOT NULL DEFAULT '',
           contact_phone TEXT NOT NULL DEFAULT '',
-          verification_status TEXT NOT NULL DEFAULT 'draft' CHECK (verification_status IN ('draft', 'pending', 'submitted', 'under_review', 'needs_correction', 'verified', 'rejected')),
+          verification_status TEXT NOT NULL DEFAULT 'draft' CHECK (verification_status IN ('draft', 'pending', 'submitted', 'under_review', 'needs_correction', 'verified', 'rejected', 'suspended')),
           admin_remarks TEXT,
+          internal_notes TEXT,
+          recommended_action TEXT,
+          recommendation_note TEXT,
+          recommended_by TEXT,
+          recommended_at TEXT,
           cover_image TEXT NOT NULL DEFAULT '',
           logo_url TEXT,
           intro_video_url TEXT,
@@ -110,22 +143,163 @@ export function migrateFactoryTables(db) {
           updated_at TEXT NOT NULL
         );
       `);
-      db.exec(`
-        INSERT INTO factories_v2 (
-          id, owner_id, name, slug, tagline, description, address, district, industrial_area,
-          manufacturing_types, year_established, total_workers, compliance_score, website,
-          contact_email, contact_phone, verification_status, cover_image, logo_url, images,
-          created_at, updated_at
-        )
-        SELECT
-          id, owner_id, name, slug, tagline, description, address, district, industrial_area,
-          manufacturing_types, year_established, total_workers, compliance_score, website,
-          contact_email, contact_phone, verification_status, cover_image, logo_url, images,
-          created_at, updated_at
-        FROM factories;
-      `);
+      db.exec(`INSERT INTO factories_v2 (${colList}) SELECT ${colList} FROM factories;`);
       db.exec('DROP TABLE factories');
       db.exec('ALTER TABLE factories_v2 RENAME TO factories');
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  } else if (facTable) {
+    const fCols = db.prepare('PRAGMA table_info(factories)').all().map((c) => c.name);
+    for (const [col, def] of [
+      ['internal_notes', 'TEXT'],
+      ['recommended_action', 'TEXT'],
+      ['recommendation_note', 'TEXT'],
+      ['recommended_by', 'TEXT'],
+      ['recommended_at', 'TEXT'],
+    ]) {
+      if (!fCols.includes(col)) db.exec(`ALTER TABLE factories ADD COLUMN ${col} ${def}`);
+    }
+  }
+
+  // Upgrade profiles table to support super_admin, admin, moderator, permissions, and MFA
+  const profTable = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='profiles'").get();
+  if (profTable && !profTable.sql.includes("'super_admin'")) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const pCols = db.prepare('PRAGMA table_info(profiles)').all().map((c) => c.name);
+      const copyCols = [
+        'id', 'email', 'full_name', 'role', 'company_name', 'phone',
+        'password_hash', 'account_status', 'avatar_url', 'created_at',
+      ].filter((c) => pCols.includes(c));
+      const colList = copyCols.join(', ');
+      db.exec(`
+        CREATE TABLE profiles_v2 (
+          id TEXT PRIMARY KEY,
+          email TEXT UNIQUE NOT NULL,
+          full_name TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('factory', 'buyer', 'supplier', 'professional', 'moderator', 'admin', 'super_admin')),
+          is_owner INTEGER NOT NULL DEFAULT 0,
+          permissions TEXT NOT NULL DEFAULT '[]',
+          company_name TEXT,
+          phone TEXT,
+          country TEXT,
+          password_hash TEXT,
+          account_status TEXT NOT NULL DEFAULT 'active' CHECK (account_status IN ('active', 'suspended', 'pending')),
+          buyer_verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (buyer_verification_status IN ('pending', 'under_review', 'verified', 'rejected', 'suspended')),
+          buyer_documents TEXT NOT NULL DEFAULT '[]',
+          internal_notes TEXT,
+          recommended_action TEXT,
+          recommendation_note TEXT,
+          recommended_by TEXT,
+          recommended_at TEXT,
+          avatar_url TEXT,
+          last_login_at TEXT,
+          mfa_enabled INTEGER NOT NULL DEFAULT 0,
+          mfa_secret TEXT,
+          mfa_backup_codes TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT
+        );
+      `);
+      db.exec(`INSERT INTO profiles_v2 (${colList}) SELECT ${colList} FROM profiles;`);
+      db.exec('DROP TABLE profiles');
+      db.exec('ALTER TABLE profiles_v2 RENAME TO profiles');
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
+
+  // Upgrade suppliers table for under_review, suspended, notes, and recommendation fields
+  const supTable = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='suppliers'").get();
+  if (supTable && !supTable.sql.includes("'suspended'")) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const sCols = db.prepare('PRAGMA table_info(suppliers)').all().map((c) => c.name);
+      const copyCols = [
+        'id', 'owner_id', 'company_name', 'category', 'description', 'address',
+        'district', 'verification_status', 'contact_email', 'contact_phone',
+        'logo_url', 'cover_image', 'created_at',
+      ].filter((c) => sCols.includes(c));
+      const colList = copyCols.join(', ');
+      db.exec(`
+        CREATE TABLE suppliers_v2 (
+          id TEXT PRIMARY KEY,
+          owner_id TEXT NOT NULL,
+          company_name TEXT NOT NULL,
+          category TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          address TEXT NOT NULL DEFAULT '',
+          district TEXT NOT NULL DEFAULT '',
+          verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'under_review', 'verified', 'rejected', 'needs_correction', 'suspended')),
+          admin_remarks TEXT,
+          internal_notes TEXT,
+          recommended_action TEXT,
+          recommendation_note TEXT,
+          recommended_by TEXT,
+          recommended_at TEXT,
+          contact_email TEXT NOT NULL DEFAULT '',
+          contact_phone TEXT NOT NULL DEFAULT '',
+          logo_url TEXT,
+          cover_image TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT
+        );
+      `);
+      db.exec(`INSERT INTO suppliers_v2 (${colList}) SELECT ${colList} FROM suppliers;`);
+      db.exec('DROP TABLE suppliers');
+      db.exec('ALTER TABLE suppliers_v2 RENAME TO suppliers');
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
+
+  // Upgrade audit_logs table for rich governance tracking
+  const auditTable = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='audit_logs'").get();
+  if (auditTable && (!auditTable.sql.includes('previous_value') || !auditTable.sql.includes("'security'"))) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const aCols = db.prepare('PRAGMA table_info(audit_logs)').all().map((c) => c.name);
+      const copyCols = [
+        'id', 'actor_id', 'actor_name', 'action', 'entity_type', 'entity_id', 'details', 'created_at',
+      ].filter((c) => aCols.includes(c));
+      const colList = copyCols.join(', ');
+      db.exec(`
+        CREATE TABLE audit_logs_v2 (
+          id TEXT PRIMARY KEY,
+          actor_id TEXT NOT NULL,
+          actor_email TEXT,
+          actor_name TEXT NOT NULL,
+          actor_role TEXT,
+          action TEXT NOT NULL,
+          entity_type TEXT NOT NULL CHECK (entity_type IN ('factory', 'supplier', 'buyer', 'user', 'admin', 'rfq', 'job', 'certification', 'document', 'settings', 'security', 'registration')),
+          entity_id TEXT NOT NULL,
+          previous_value TEXT,
+          updated_value TEXT,
+          action_result TEXT NOT NULL DEFAULT 'success',
+          details TEXT,
+          ip_address TEXT,
+          created_at TEXT NOT NULL
+        );
+      `);
+      db.exec(`INSERT INTO audit_logs_v2 (${colList}) SELECT ${colList} FROM audit_logs;`);
+      db.exec('DROP TABLE audit_logs');
+      db.exec('ALTER TABLE audit_logs_v2 RENAME TO audit_logs');
       db.exec('COMMIT');
     } catch (err) {
       db.exec('ROLLBACK');
@@ -161,32 +335,6 @@ export function migrateFactoryTables(db) {
       throw err;
     } finally {
       db.exec('PRAGMA foreign_keys = ON');
-    }
-  }
-
-  const auditTable = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='audit_logs'").get();
-  if (auditTable && !auditTable.sql.includes("'document'")) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      db.exec(`
-        CREATE TABLE audit_logs_v2 (
-          id TEXT PRIMARY KEY,
-          actor_id TEXT NOT NULL,
-          actor_name TEXT NOT NULL,
-          action TEXT NOT NULL,
-          entity_type TEXT NOT NULL CHECK (entity_type IN ('factory', 'supplier', 'user', 'rfq', 'job', 'certification', 'document')),
-          entity_id TEXT NOT NULL,
-          details TEXT,
-          created_at TEXT NOT NULL
-        );
-      `);
-      db.exec(`INSERT INTO audit_logs_v2 SELECT id, actor_id, actor_name, action, entity_type, entity_id, details, created_at FROM audit_logs;`);
-      db.exec('DROP TABLE audit_logs');
-      db.exec('ALTER TABLE audit_logs_v2 RENAME TO audit_logs');
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
     }
   }
 
@@ -723,15 +871,20 @@ export function getNormalizedFactories(db, actor = null) {
     });
   }
 
-  const isAdmin = actor?.role === 'admin';
+  const isStaff = isStaffRole(actor?.role);
   const result = [];
 
   for (const row of rows) {
     const isOwner = Boolean(actor?.id && row.owner_id === actor.id);
-    const canViewPrivate = isAdmin || isOwner;
+    const canViewPrivate = isStaff || isOwner;
 
-    // Buyers / public cannot view drafts or rejected profiles
-    if (!canViewPrivate && (row.verification_status === 'draft' || row.verification_status === 'rejected')) {
+    // Buyers / public cannot view drafts, rejected, or suspended profiles
+    if (
+      !canViewPrivate &&
+      (row.verification_status === 'draft' ||
+        row.verification_status === 'rejected' ||
+        row.verification_status === 'suspended')
+    ) {
       continue;
     }
 
@@ -801,6 +954,11 @@ export function getNormalizedFactories(db, actor = null) {
       contactPhone: row.contact_phone,
       verificationStatus: row.verification_status,
       adminRemarks: canViewPrivate ? (row.admin_remarks ?? undefined) : undefined,
+      internalNotes: isStaff ? (row.internal_notes ?? undefined) : undefined,
+      recommendedAction: isStaff ? (row.recommended_action ?? undefined) : undefined,
+      recommendationNote: isStaff ? (row.recommendation_note ?? undefined) : undefined,
+      recommendedBy: isStaff ? (row.recommended_by ?? undefined) : undefined,
+      recommendedAt: isStaff ? (row.recommended_at ?? undefined) : undefined,
       coverImage: coverFromGallery || row.cover_image,
       logoUrl: row.logo_url ?? undefined,
       introVideoUrl: row.intro_video_url ?? undefined,

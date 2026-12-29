@@ -82,7 +82,10 @@ export const Navbar: React.FC = () => {
       case 'factory': return '/dashboard/factory';
       case 'buyer': return '/dashboard/buyer';
       case 'supplier': return '/dashboard/supplier';
-      case 'admin': return '/admin';
+      case 'super_admin':
+      case 'admin':
+      case 'moderator':
+        return '/admin';
       case 'professional': return '/jobs';
       default: return '/dashboard/buyer';
     }
@@ -93,7 +96,9 @@ export const Navbar: React.FC = () => {
       case 'factory': return 'Factory Dashboard';
       case 'buyer': return 'Buyer Portal';
       case 'supplier': return 'Supplier Portal';
-      case 'admin': return 'Admin Center';
+      case 'super_admin': return 'Super Admin Console';
+      case 'admin': return 'Admin Console';
+      case 'moderator': return 'Moderation Desk';
       case 'professional': return 'My Applications';
       default: return 'Portal';
     }
@@ -279,7 +284,7 @@ export const Navbar: React.FC = () => {
                         >
                           Open Dashboard
                         </Link>
-                        {(role === 'factory' || role === 'admin') && (
+                        {(role === 'factory' || role === 'admin' || role === 'super_admin') && (
                           <Link
                             to="/factories/register"
                             onClick={() => setRoleSwitcherOpen(false)}
@@ -288,7 +293,7 @@ export const Navbar: React.FC = () => {
                             Factory Registration
                           </Link>
                         )}
-                        {(role === 'supplier' || role === 'admin') && (
+                        {(role === 'supplier' || role === 'admin' || role === 'super_admin') && (
                           <Link
                             to="/suppliers/register"
                             onClick={() => setRoleSwitcherOpen(false)}

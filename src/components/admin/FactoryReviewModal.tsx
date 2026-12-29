@@ -86,6 +86,7 @@ export const FactoryReviewModal: React.FC<FactoryReviewModalProps> = ({
       draft: 'Returned to draft.',
       submitted: 'Marked as submitted.',
       pending: 'Moved to pending review.',
+      suspended: 'Suspended pending administrative or compliance review.',
     };
     onVerifyFactory(factory.id, status, remarks.trim() || defaultNote[status]);
     setRemarks('');
@@ -243,10 +244,7 @@ export const FactoryReviewModal: React.FC<FactoryReviewModalProps> = ({
             </div>
           ) : (
             <div className="space-y-2.5">
-              {docs.map((doc) => {
-                const previewHref = doc.fileId.startsWith('local-') ? '#' : ApiClient.getPrivateFileUrl(doc.fileId, false);
-                const downloadHref = doc.fileId.startsWith('local-') ? '#' : ApiClient.getPrivateFileUrl(doc.fileId, true);
-                return (
+              {docs.map((doc) => (
                   <div
                     key={doc.id}
                     className="p-3.5 rounded-xl border border-gray-200 bg-white flex flex-col md:flex-row md:items-center justify-between gap-3"
@@ -264,20 +262,34 @@ export const FactoryReviewModal: React.FC<FactoryReviewModalProps> = ({
                       </div>
                       {!doc.fileId.startsWith('local-') && (
                         <div className="flex items-center gap-3 pt-0.5">
-                          <a
-                            href={previewHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const { url } = await ApiClient.getSignedPrivateFileUrl(doc.fileId, false);
+                                window.open(url, '_blank', 'noopener,noreferrer');
+                              } catch {
+                                window.open(ApiClient.getPrivateFileUrl(doc.fileId, false), '_blank', 'noopener,noreferrer');
+                              }
+                            }}
                             className="text-rmg-800 font-semibold inline-flex items-center gap-1 hover:underline"
                           >
-                            <ExternalLink className="w-3 h-3" /> Preview Private File
-                          </a>
-                          <a
-                            href={downloadHref}
+                            <ExternalLink className="w-3 h-3" /> Signed Preview (5m)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const { url } = await ApiClient.getSignedPrivateFileUrl(doc.fileId, true);
+                                window.open(url, '_blank', 'noopener,noreferrer');
+                              } catch {
+                                window.open(ApiClient.getPrivateFileUrl(doc.fileId, true), '_blank', 'noopener,noreferrer');
+                              }
+                            }}
                             className="text-gray-700 font-semibold inline-flex items-center gap-1 hover:underline"
                           >
                             <Download className="w-3 h-3" /> Download
-                          </a>
+                          </button>
                         </div>
                       )}
                     </div>
@@ -309,8 +321,7 @@ export const FactoryReviewModal: React.FC<FactoryReviewModalProps> = ({
                       </button>
                     </div>
                   </div>
-                );
-              })}
+              ))}
             </div>
           )}
         </div>

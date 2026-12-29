@@ -434,7 +434,7 @@ export const FactoryRegisterPage: React.FC = () => {
   };
 
   // RBAC Guard: only Factory Owners & Admins can register/edit factories
-  if (role !== 'factory' && role !== 'admin') {
+  if (role !== 'factory' && role !== 'admin' && role !== 'super_admin') {
     return (
       <div className="bg-surface-muted min-h-screen py-14 px-4 flex items-center justify-center">
         <div className="max-w-xl w-full bg-white rounded-3xl p-8 border border-gray-200 shadow-sm space-y-6">

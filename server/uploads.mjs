@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { isStaffRole } from './rbac.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const defaultUploadRoot = path.resolve(__dirname, '..', 'uploads');
@@ -117,7 +118,7 @@ export function validateAndStoreUpload(db, payload, actor) {
 
   if (payload.factoryId) {
     const fac = db.prepare('SELECT owner_id FROM factories WHERE id = ?').get(payload.factoryId);
-    if (fac && actor.role !== 'admin' && fac.owner_id !== actor.id) {
+    if (fac && !isStaffRole(actor.role) && fac.owner_id !== actor.id) {
       return { error: 'Forbidden: you do not own this factory.', status: 403 };
     }
   }
@@ -179,7 +180,7 @@ export function resolveUploadedFile(db, fileId, { requirePrivateAccess = false, 
     if (!actor) {
       return { status: 401, error: 'Authentication required to access private document.' };
     }
-    let hasAccess = actor.role === 'admin' || row.owner_id === actor.id;
+    let hasAccess = isStaffRole(actor.role) || row.owner_id === actor.id;
     if (!hasAccess && row.factory_id) {
       const fac = db.prepare('SELECT owner_id FROM factories WHERE id = ?').get(row.factory_id);
       if (fac && fac.owner_id === actor.id) {

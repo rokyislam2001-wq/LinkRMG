@@ -30,7 +30,7 @@ async function main() {
   const db = getDb();
 
   try {
-    ensureAdminAccounts(db);
+    ensureAdminAccounts(db, { syncPasswordsFromEnv: Boolean(args.fromEnv) });
 
     if (args.email && args.password) {
       const res = setAdminPassword(db, args.email, args.password);

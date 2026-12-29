@@ -2,15 +2,18 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { UserRole } from '../../types';
-import { LogIn, Sparkles, Building2, Globe2, Layers, Briefcase } from 'lucide-react';
+import { isStaffRole } from '../../lib/rbac';
+import { LogIn, Sparkles, Building2, Globe2, Layers, Briefcase, ShieldCheck } from 'lucide-react';
 import { BrandLogo } from '../../components/common/BrandLogo';
 
 export const LoginPage: React.FC = () => {
-  const { login, switchRole } = useAuth();
+  const { login, verifyMfaLogin, switchRole } = useAuth();
   const navigate = useNavigate();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaChallengeToken, setMfaChallengeToken] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -49,27 +52,51 @@ export const LoginPage: React.FC = () => {
     }
   ];
 
+  const redirectByRole = (userRole?: UserRole) => {
+    if (isStaffRole(userRole)) {
+      navigate('/admin');
+    } else if (userRole === 'factory') {
+      navigate('/dashboard/factory');
+    } else if (userRole === 'supplier') {
+      navigate('/dashboard/supplier');
+    } else if (userRole === 'buyer') {
+      navigate('/dashboard/buyer');
+    } else {
+      navigate('/');
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
     const result = await login(email, password);
     setLoading(false);
+    if (result.mfaRequired && result.mfaChallengeToken) {
+      setMfaChallengeToken(result.mfaChallengeToken);
+      return;
+    }
     if (!result.ok) {
       setError(result.error || 'Unable to sign in.');
       return;
     }
-    if (result.user?.role === 'admin') {
-      navigate('/admin');
-    } else if (result.user?.role === 'factory') {
-      navigate('/dashboard/factory');
-    } else if (result.user?.role === 'supplier') {
-      navigate('/dashboard/supplier');
-    } else if (result.user?.role === 'buyer') {
-      navigate('/dashboard/buyer');
-    } else {
-      navigate('/');
+    redirectByRole(result.user?.role);
+  };
+
+  const handleVerifyMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaChallengeToken) return;
+    setError(null);
+    setLoading(true);
+    const result = await verifyMfaLogin(mfaChallengeToken, mfaCode);
+    setLoading(false);
+    if (!result.ok) {
+      setError(result.error || 'Invalid 2FA code.');
+      return;
     }
+    setMfaChallengeToken(null);
+    setMfaCode('');
+    redirectByRole(result.user?.role);
   };
 
   const handleDemoSelect = (account: typeof demoAccounts[0]) => {
@@ -131,7 +158,57 @@ export const LoginPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Standard Email Login Form */}
+        {/* Standard Email Login Form or 2FA Step */}
+        {mfaChallengeToken ? (
+          <form onSubmit={handleVerifyMfa} className="bg-white p-6 sm:p-8 rounded-3xl border border-gray-200 shadow-sm space-y-4 text-xs">
+            <div className="flex items-center gap-2 text-rmg-900 font-bold text-sm">
+              <ShieldCheck className="w-5 h-5 text-emerald-700" />
+              <span>Two-Factor Authentication Required</span>
+            </div>
+            <p className="text-gray-600">
+              Enter the 6-digit code from your authenticator app or an 8-character recovery code for <strong>{email}</strong>.
+            </p>
+            {error && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
+                {error}
+              </div>
+            )}
+            <div>
+              <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">
+                2FA Code / Backup Code
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={mfaCode}
+                onChange={(e) => setMfaCode(e.target.value)}
+                placeholder="123456 or ABCD-EF12"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 text-sm font-mono tracking-widest focus:ring-2 focus:ring-rmg-800"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setMfaChallengeToken(null);
+                  setMfaCode('');
+                  setError(null);
+                }}
+                className="px-4 py-3 rounded-xl border border-gray-200 text-gray-700 font-bold"
+              >
+                Back
+              </button>
+              <button
+                type="submit"
+                disabled={loading}
+                className="flex-1 py-3 bg-rmg-900 hover:bg-rmg-800 text-white font-bold rounded-xl transition-colors"
+              >
+                {loading ? 'Verifying...' : 'Verify & Sign In'}
+              </button>
+            </div>
+          </form>
+        ) : (
         <form onSubmit={handleLogin} className="bg-white p-6 sm:p-8 rounded-3xl border border-gray-200 shadow-sm space-y-4 text-xs">
           {error && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium">
@@ -182,6 +259,7 @@ export const LoginPage: React.FC = () => {
             </Link>
           </div>
         </form>
+        )}
 
       </div>
     </div>

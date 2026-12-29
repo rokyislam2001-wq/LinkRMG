@@ -30,7 +30,11 @@ export const FactoryDetailPage: React.FC = () => {
   }
 
   const isSaved = savedFactoryIds.includes(factory.id);
-  const isOwnerOrAdmin = role === 'admin' || (currentUser?.id && currentUser.id === factory.ownerId);
+  const isOwnerOrAdmin =
+    role === 'super_admin' ||
+    role === 'admin' ||
+    role === 'moderator' ||
+    (currentUser?.id && currentUser.id === factory.ownerId);
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(window.location.href);

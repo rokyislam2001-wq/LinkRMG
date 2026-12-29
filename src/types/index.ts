@@ -1,4 +1,39 @@
-export type UserRole = 'factory' | 'buyer' | 'supplier' | 'professional' | 'admin';
+export type UserRole =
+  | 'factory'
+  | 'buyer'
+  | 'supplier'
+  | 'professional'
+  | 'moderator'
+  | 'admin'
+  | 'super_admin';
+
+export type StaffRole = 'super_admin' | 'admin' | 'moderator';
+
+export type AdminPermission =
+  | 'users.view'
+  | 'users.edit'
+  | 'users.suspend'
+  | 'users.delete'
+  | 'factories.view'
+  | 'factories.approve'
+  | 'factories.reject'
+  | 'factories.edit'
+  | 'factories.delete'
+  | 'suppliers.view'
+  | 'suppliers.approve'
+  | 'suppliers.edit'
+  | 'suppliers.delete'
+  | 'buyers.view'
+  | 'buyers.approve'
+  | 'buyers.edit'
+  | 'documents.review'
+  | 'reports.view'
+  | 'reports.export'
+  | 'content.manage'
+  | 'admins.manage'
+  | 'settings.manage'
+  | 'security.manage'
+  | 'audit_logs.view';
 
 export type VerificationStatus =
   | 'draft'
@@ -7,20 +42,54 @@ export type VerificationStatus =
   | 'under_review'
   | 'needs_correction'
   | 'verified'
-  | 'rejected';
+  | 'rejected'
+  | 'suspended';
 
 export type AccountStatus = 'active' | 'suspended' | 'pending';
+
+export interface EntityDocument {
+  id: string;
+  entityType: 'supplier' | 'buyer' | 'factory';
+  entityId: string;
+  documentType: string;
+  title: string;
+  fileId?: string;
+  fileName: string;
+  fileUrl?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  expiryDate?: string;
+  verificationStatus: VerificationStatus;
+  adminRemarks?: string;
+  internalNotes?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdAt: string;
+}
 
 export interface UserProfile {
   id: string;
   email: string;
   fullName: string;
   role: UserRole;
+  isOwner?: boolean;
+  permissions?: AdminPermission[];
   companyName?: string;
   phone?: string;
+  country?: string;
   accountStatus: AccountStatus;
+  buyerVerificationStatus?: VerificationStatus;
+  buyerDocuments?: EntityDocument[];
+  internalNotes?: string;
+  recommendedAction?: 'approve' | 'reject' | null;
+  recommendationNote?: string;
+  recommendedBy?: string;
+  recommendedAt?: string;
   avatarUrl?: string;
+  lastLoginAt?: string;
+  mfaEnabled?: boolean;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type ManufacturingType = 
@@ -240,6 +309,11 @@ export interface Factory {
   contactPhone: string;
   verificationStatus: VerificationStatus;
   adminRemarks?: string;
+  internalNotes?: string;
+  recommendedAction?: 'approve' | 'reject' | null;
+  recommendationNote?: string;
+  recommendedBy?: string;
+  recommendedAt?: string;
   coverImage: string;
   logoUrl?: string;
   introVideoUrl?: string;
@@ -292,12 +366,20 @@ export interface Supplier {
   address: string;
   district: string;
   verificationStatus: VerificationStatus;
+  adminRemarks?: string;
+  internalNotes?: string;
+  recommendedAction?: 'approve' | 'reject' | null;
+  recommendationNote?: string;
+  recommendedBy?: string;
+  recommendedAt?: string;
   contactEmail: string;
   contactPhone: string;
   logoUrl?: string;
   coverImage?: string;
   products: SupplierProduct[];
+  documents?: EntityDocument[];
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type RfqStatus = 'open' | 'under_review' | 'awarded' | 'closed';
@@ -409,12 +491,68 @@ export interface NotificationItem {
 export interface AuditLog {
   id: string;
   actorId: string;
+  actorEmail?: string;
   actorName: string;
+  actorRole?: string;
   action: string;
-  entityType: 'factory' | 'supplier' | 'user' | 'rfq' | 'job' | 'certification';
+  entityType:
+    | 'factory'
+    | 'supplier'
+    | 'buyer'
+    | 'user'
+    | 'admin'
+    | 'rfq'
+    | 'job'
+    | 'certification'
+    | 'document'
+    | 'settings'
+    | 'security'
+    | 'registration';
   entityId: string;
+  previousValue?: string;
+  updatedValue?: string;
+  actionResult?: 'success' | 'denied' | 'failed';
   details?: string;
   createdAt: string;
+}
+
+export interface SiteSettings {
+  platformName: string;
+  tagline: string;
+  maintenanceMode: boolean;
+  allowPublicRegistration: boolean;
+  requireFactoryVerificationForBids: boolean;
+  certExpiryAlertDays: number;
+  sessionTimeoutHours: number;
+  maxLoginAttemptsPerWindow: number;
+  supportEmail: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface AdminOverviewStats {
+  totalUsers: number;
+  totalFactories: number;
+  totalSuppliers: number;
+  totalBuyers: number;
+  pendingFactoryApprovals: number;
+  pendingSupplierApprovals: number;
+  pendingBuyerApprovals: number;
+  approvedRegistrations: number;
+  rejectedRegistrations: number;
+  suspendedRecords: number;
+  totalRfqs: number;
+  totalJobs: number;
+  totalInquiries: number;
+  recentRegistrations: Array<{
+    id: string;
+    kind: 'user' | 'factory' | 'supplier' | 'buyer';
+    name: string;
+    email?: string;
+    location?: string;
+    status: string;
+    createdAt: string;
+  }>;
 }
 
 export interface IndustryInsight {

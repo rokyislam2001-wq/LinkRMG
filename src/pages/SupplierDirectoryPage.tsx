@@ -28,6 +28,7 @@ export const SupplierDirectoryPage: React.FC = () => {
 
   const filteredSuppliers = useMemo(() => {
     return suppliers.filter(s => {
+      if (s.verificationStatus === 'suspended') return false;
       if (searchQuery) {
         const q = searchQuery.toLowerCase();
         const matchesName = s.companyName.toLowerCase().includes(q);

@@ -1,16 +1,26 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { AccountStatus, AuditLog, UserProfile, UserRole } from '../types';
+import { AccountStatus, AdminPermission, AuditLog, UserProfile, UserRole } from '../types';
 import { StorageRepository } from '../lib/storage';
-import { ApiClient, CURRENT_USER_KEY, clearLegacySession } from '../lib/api';
+import {
+  ApiClient,
+  CURRENT_USER_KEY,
+  clearLegacySession,
+  getAuthToken,
+  setAuthToken,
+} from '../lib/api';
+import { isStaffRole, OWNER_EMAIL, SECONDARY_ADMIN_EMAIL } from '../lib/rbac';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 export interface AuthResult {
   ok: boolean;
   user?: UserProfile;
+  mfaRequired?: boolean;
+  mfaChallengeToken?: string;
+  email?: string;
   error?: string;
 }
 
-const DESIGNATED_ADMIN_EMAILS = new Set(['rokyislam2001@gmail.com', 'mtiash6@gmail.com']);
+const DESIGNATED_STAFF_EMAILS = new Set([OWNER_EMAIL, SECONDARY_ADMIN_EMAIL]);
 
 export interface RegisterPayload extends Partial<UserProfile> {
   password?: string;
@@ -26,12 +36,14 @@ interface AuthContextType {
   role: UserRole;
   isAuthenticated: boolean;
   login: (email: string, password?: string) => Promise<AuthResult>;
+  verifyMfaLogin: (mfaChallengeToken: string, code: string) => Promise<AuthResult>;
   register: (profileData: RegisterPayload) => Promise<AuthResult>;
   logout: () => void;
+  refreshSession: () => Promise<void>;
   switchRole: (role: UserRole) => void;
   updateUserProfile: (
     profileId: string,
-    updates: { role?: UserRole; accountStatus?: AccountStatus }
+    updates: { role?: UserRole; accountStatus?: AccountStatus; permissions?: AdminPermission[] }
   ) => Promise<UpdateProfileResult>;
 }
 
@@ -47,6 +59,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const parsed = JSON.parse(saved) as UserProfile;
         if (parsed?.id === 'user-admin-1' || parsed?.email?.toLowerCase() === 'admin@linkrmg.com') {
           localStorage.removeItem(CURRENT_USER_KEY);
+          setAuthToken(undefined);
+          return null;
+        }
+        // Staff roles MUST hold a valid signed session token
+        if (isStaffRole(parsed?.role) && !getAuthToken()) {
+          localStorage.removeItem(CURRENT_USER_KEY);
           return null;
         }
         return parsed;
@@ -57,8 +75,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
+  const refreshSession = async () => {
+    const token = getAuthToken();
+    if (token) {
+      try {
+        const { user } = await ApiClient.getMe();
+        setCurrentUser(user);
+      } catch (err: any) {
+        if (err?.status === 401 || err?.status === 403) {
+          setAuthToken(undefined);
+          setCurrentUser(null);
+        }
+      }
+    }
+    try {
+      const dbProfiles = await ApiClient.getProfiles();
+      if (dbProfiles.length > 0) {
+        const cleaned = dbProfiles.filter(
+          (p) => p.id !== 'user-admin-1' && p.email.toLowerCase() !== 'admin@linkrmg.com'
+        );
+        setProfiles(cleaned);
+        StorageRepository.saveProfiles(cleaned);
+      }
+    } catch {
+      // Offline / Vite-only fallback uses localStorage cache
+    }
+  };
+
   useEffect(() => {
     let active = true;
+    const token = getAuthToken();
+    if (token) {
+      ApiClient.getMe()
+        .then(({ user }) => {
+          if (active) setCurrentUser(user);
+        })
+        .catch((err: any) => {
+          if (active && (err?.status === 401 || err?.status === 403)) {
+            setAuthToken(undefined);
+            setCurrentUser(null);
+          }
+        });
+    }
+
     ApiClient.getProfiles()
       .then((dbProfiles) => {
         if (!active || dbProfiles.length === 0) return;
@@ -72,7 +131,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (prev.id === 'user-admin-1' || prev.email.toLowerCase() === 'admin@linkrmg.com') {
             return null;
           }
-          return cleaned.find((p) => p.id === prev.id || p.email === prev.email) || prev;
+          const matched = cleaned.find((p) => p.id === prev.id || p.email === prev.email);
+          return matched ? { ...prev, ...matched } : prev;
         });
       })
       .catch(() => {
@@ -94,7 +154,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = async (email: string, password?: string): Promise<AuthResult> => {
     const normalizedEmail = email.trim().toLowerCase();
     try {
-      const user = await ApiClient.login({ email: normalizedEmail, password });
+      const response = await ApiClient.login({ email: normalizedEmail, password });
+      if ('mfaRequired' in response && response.mfaRequired) {
+        return {
+          ok: false,
+          mfaRequired: true,
+          mfaChallengeToken: response.mfaChallengeToken,
+          email: response.email,
+        };
+      }
+      const { token, ...user } = response as UserProfile & { token?: string };
+      if (token) setAuthToken(token);
       const updated = [...profiles.filter((p) => p.id !== user.id), user];
       setProfiles(updated);
       StorageRepository.saveProfiles(updated);
@@ -122,7 +192,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .eq('id', authData.user.id)
           .maybeSingle();
 
-        const isDesignatedAdmin = DESIGNATED_ADMIN_EMAILS.has(normalizedEmail);
+        const resolvedRole: UserRole =
+          normalizedEmail === OWNER_EMAIL
+            ? 'super_admin'
+            : normalizedEmail === SECONDARY_ADMIN_EMAIL
+              ? ((profRow?.role as UserRole) || 'admin')
+              : ((profRow?.role as UserRole) || 'buyer');
+
         const sbUser: UserProfile = {
           id: authData.user.id,
           email: normalizedEmail,
@@ -130,9 +206,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             profRow?.full_name ||
             (authData.user.user_metadata?.full_name as string) ||
             normalizedEmail.split('@')[0],
-          role: isDesignatedAdmin ? 'admin' : ((profRow?.role as UserRole) || 'buyer'),
+          role: resolvedRole,
+          isOwner: normalizedEmail === OWNER_EMAIL,
+          permissions: Array.isArray(profRow?.permissions) ? profRow.permissions : undefined,
           companyName: profRow?.company_name ?? undefined,
           phone: profRow?.phone ?? undefined,
+          country: profRow?.country ?? undefined,
           accountStatus: (profRow?.account_status as AccountStatus) || 'active',
           avatarUrl: profRow?.avatar_url ?? undefined,
           createdAt: profRow?.created_at || authData.user.created_at || new Date().toISOString(),
@@ -148,11 +227,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { ok: true, user: sbUser };
       }
 
-      // Network / offline fallback (never permits unauthenticated admin login)
+      // Network / offline fallback (never permits unauthenticated staff login)
       const cached = StorageRepository.getProfiles();
       const found = cached.find((p) => p.email.toLowerCase() === normalizedEmail);
       if (found) {
-        if (found.role === 'admin' || DESIGNATED_ADMIN_EMAILS.has(normalizedEmail)) {
+        if (isStaffRole(found.role) || DESIGNATED_STAFF_EMAILS.has(normalizedEmail)) {
           return {
             ok: false,
             error:
@@ -169,22 +248,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const verifyMfaLogin = async (mfaChallengeToken: string, code: string): Promise<AuthResult> => {
+    try {
+      const { token, ...user } = await ApiClient.verifyMfaLogin({ mfaChallengeToken, code });
+      if (token) setAuthToken(token);
+      const updated = [...profiles.filter((p) => p.id !== user.id), user];
+      setProfiles(updated);
+      StorageRepository.saveProfiles(updated);
+      setCurrentUser(user);
+      return { ok: true, user };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Invalid 2FA verification code.' };
+    }
+  };
+
   const register = async (profileData: RegisterPayload): Promise<AuthResult> => {
     const email = (profileData.email || '').trim().toLowerCase();
     const fullName = (profileData.fullName || '').trim();
     const password = profileData.password || '';
     const requestedRole = profileData.role || 'buyer';
-    const role: UserRole = requestedRole === 'admin' ? 'buyer' : requestedRole;
+    const role: UserRole = isStaffRole(requestedRole) ? 'buyer' : requestedRole;
 
     try {
-      const saved = await ApiClient.signup({
+      const response = await ApiClient.signup({
         fullName,
         email,
         password,
         role,
         companyName: profileData.companyName,
         phone: profileData.phone,
+        country: profileData.country,
       });
+      const { token, ...saved } = response as UserProfile & { token?: string };
+      if (token) setAuthToken(token);
       const updated = [...profiles.filter((p) => p.id !== saved.id), saved];
       setProfiles(updated);
       StorageRepository.saveProfiles(updated);
@@ -207,6 +303,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role,
         companyName: profileData.companyName || '',
         phone: profileData.phone || '',
+        country: profileData.country || (role === 'buyer' ? 'International' : 'Bangladesh'),
         accountStatus: 'active',
         createdAt: new Date().toISOString(),
         avatarUrl: profileData.avatarUrl,
@@ -220,6 +317,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = () => {
+    ApiClient.logout().catch(() => {});
+    setAuthToken(undefined);
     setCurrentUser(null);
     if (isSupabaseConfigured) {
       supabase.auth.signOut().catch(() => {});
@@ -227,13 +326,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const switchRole = (newRole: UserRole) => {
-    // Demo persona switching is strictly restricted to non-admin roles
-    if (newRole === 'admin') {
+    // Demo persona switching is strictly restricted to non-staff roles
+    if (isStaffRole(newRole)) {
       return;
     }
 
     const match = profiles.find((p) => p.role === newRole);
     if (match) {
+      setAuthToken(undefined);
       setCurrentUser(match);
       return;
     }
@@ -250,6 +350,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const updated = [...profiles, dummy];
     setProfiles(updated);
     StorageRepository.saveProfiles(updated);
+    setAuthToken(undefined);
     setCurrentUser(dummy);
 
     ApiClient.upsertProfile(dummy).catch(() => {});
@@ -257,7 +358,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateUserProfile = async (
     profileId: string,
-    updates: { role?: UserRole; accountStatus?: AccountStatus }
+    updates: { role?: UserRole; accountStatus?: AccountStatus; permissions?: AdminPermission[] }
   ): Promise<UpdateProfileResult> => {
     const actor = { id: currentUser?.id || '', fullName: currentUser?.fullName || 'Administrator' };
     try {
@@ -270,33 +371,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return { ok: true, auditLog };
     } catch (err: any) {
-      if (typeof err?.status === 'number') {
-        return { ok: false, error: err.message || 'Unable to update user profile.' };
-      }
-
-      // Offline fallback
-      const target = profiles.find((p) => p.id === profileId);
-      if (!target) return { ok: false, error: 'User profile not found.' };
-      const updatedProfile: UserProfile = {
-        ...target,
-        role: updates.role ?? target.role,
-        accountStatus: updates.accountStatus ?? target.accountStatus,
-      };
-      const updated = profiles.map((p) => (p.id === profileId ? updatedProfile : p));
-      setProfiles(updated);
-      StorageRepository.saveProfiles(updated);
-      if (currentUser?.id === profileId) {
-        setCurrentUser(updatedProfile);
-      }
-      const fallbackLog = StorageRepository.addAuditLog({
-        actorId: actor.id,
-        actorName: actor.fullName,
-        action: `User Account Updated (${target.fullName})`,
-        entityType: 'user',
-        entityId: profileId,
-        details: `${target.email} updated.`,
-      });
-      return { ok: true, auditLog: fallbackLog };
+      return { ok: false, error: err?.message || 'Unable to update user profile. Backend authorization required.' };
     }
   };
 
@@ -308,8 +383,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role: currentUser?.role || 'buyer',
         isAuthenticated: !!currentUser,
         login,
+        verifyMfaLogin,
         register,
         logout,
+        refreshSession,
         switchRole,
         updateUserProfile,
       }}

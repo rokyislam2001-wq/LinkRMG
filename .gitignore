@@ -29,9 +29,10 @@ dist-ssr
 .env.test.local
 .env.production.local
 
-# SQLite WAL temp files
+# SQLite WAL temp files & local runtime session secret
 database/*.db-wal
 database/*.db-shm
+database/.session-secret
 
 # Vercel local project link
 .vercel

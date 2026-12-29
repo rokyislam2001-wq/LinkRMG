@@ -62,6 +62,13 @@ export const VerificationBadge: React.FC<VerificationBadgeProps> = ({
           <span>Rejected</span>
         </span>
       );
+    case 'suspended':
+      return (
+        <span className={cn('inline-flex items-center gap-1.5 rounded-full bg-slate-100 text-slate-800 border border-slate-300', sizeClasses, className)}>
+          {showIcon && <AlertTriangle className="w-3.5 h-3.5 text-slate-600" />}
+          <span>Suspended</span>
+        </span>
+      );
     default:
       return null;
   }

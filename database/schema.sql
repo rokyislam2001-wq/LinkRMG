@@ -8,13 +8,39 @@ CREATE TABLE IF NOT EXISTS profiles (
     id TEXT PRIMARY KEY,
     email TEXT UNIQUE NOT NULL,
     full_name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('factory', 'buyer', 'supplier', 'professional', 'admin')),
+    role TEXT NOT NULL CHECK (role IN ('factory', 'buyer', 'supplier', 'professional', 'moderator', 'admin', 'super_admin')),
+    is_owner INTEGER NOT NULL DEFAULT 0,
+    permissions TEXT NOT NULL DEFAULT '[]',
     company_name TEXT,
     phone TEXT,
+    country TEXT,
     password_hash TEXT,
     account_status TEXT NOT NULL DEFAULT 'active' CHECK (account_status IN ('active', 'suspended', 'pending')),
+    buyer_verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (buyer_verification_status IN ('pending', 'under_review', 'verified', 'rejected', 'suspended')),
+    buyer_documents TEXT NOT NULL DEFAULT '[]',
+    internal_notes TEXT,
+    recommended_action TEXT,
+    recommendation_note TEXT,
+    recommended_by TEXT,
+    recommended_at TEXT,
     avatar_url TEXT,
-    created_at TEXT NOT NULL
+    last_login_at TEXT,
+    mfa_enabled INTEGER NOT NULL DEFAULT 0,
+    mfa_secret TEXT,
+    mfa_backup_codes TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    token_hash TEXT UNIQUE NOT NULL,
+    ip_address TEXT,
+    user_agent TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS factories (
@@ -44,8 +70,13 @@ CREATE TABLE IF NOT EXISTS factories (
     website TEXT,
     contact_email TEXT NOT NULL DEFAULT '',
     contact_phone TEXT NOT NULL DEFAULT '',
-    verification_status TEXT NOT NULL DEFAULT 'draft' CHECK (verification_status IN ('draft', 'pending', 'submitted', 'under_review', 'needs_correction', 'verified', 'rejected')),
+    verification_status TEXT NOT NULL DEFAULT 'draft' CHECK (verification_status IN ('draft', 'pending', 'submitted', 'under_review', 'needs_correction', 'verified', 'rejected', 'suspended')),
     admin_remarks TEXT,
+    internal_notes TEXT,
+    recommended_action TEXT,
+    recommendation_note TEXT,
+    recommended_by TEXT,
+    recommended_at TEXT,
     cover_image TEXT NOT NULL DEFAULT '',
     logo_url TEXT,
     intro_video_url TEXT,
@@ -231,11 +262,38 @@ CREATE TABLE IF NOT EXISTS suppliers (
     description TEXT NOT NULL DEFAULT '',
     address TEXT NOT NULL DEFAULT '',
     district TEXT NOT NULL DEFAULT '',
-    verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'verified', 'rejected', 'needs_correction')),
+    verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'under_review', 'verified', 'rejected', 'needs_correction', 'suspended')),
+    admin_remarks TEXT,
+    internal_notes TEXT,
+    recommended_action TEXT,
+    recommendation_note TEXT,
+    recommended_by TEXT,
+    recommended_at TEXT,
     contact_email TEXT NOT NULL DEFAULT '',
     contact_phone TEXT NOT NULL DEFAULT '',
     logo_url TEXT,
     cover_image TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS entity_documents (
+    id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('factory', 'supplier', 'buyer')),
+    entity_id TEXT NOT NULL,
+    document_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    file_id TEXT,
+    file_name TEXT NOT NULL,
+    file_url TEXT,
+    mime_type TEXT NOT NULL DEFAULT 'application/pdf',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    expiry_date TEXT,
+    verification_status TEXT NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'under_review', 'needs_correction', 'verified', 'rejected')),
+    admin_remarks TEXT,
+    internal_notes TEXT,
+    reviewed_by TEXT,
+    reviewed_at TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -361,12 +419,26 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE TABLE IF NOT EXISTS audit_logs (
     id TEXT PRIMARY KEY,
     actor_id TEXT NOT NULL,
+    actor_email TEXT,
     actor_name TEXT NOT NULL,
+    actor_role TEXT,
     action TEXT NOT NULL,
-    entity_type TEXT NOT NULL CHECK (entity_type IN ('factory', 'supplier', 'user', 'rfq', 'job', 'certification', 'document')),
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('factory', 'supplier', 'buyer', 'user', 'admin', 'rfq', 'job', 'certification', 'document', 'settings', 'security', 'registration')),
     entity_id TEXT NOT NULL,
+    previous_value TEXT,
+    updated_value TEXT,
+    action_result TEXT NOT NULL DEFAULT 'success',
     details TEXT,
+    ip_address TEXT,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS site_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'general',
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS industry_insights (

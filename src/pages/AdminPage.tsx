@@ -1,26 +1,33 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ShieldCheck,
-  Users,
-  Building2,
-  Layers,
-  FileText,
-  Briefcase,
-  MessageSquare,
-  Check,
-  X,
-  AlertTriangle,
-  RotateCcw,
-  Search,
-  ExternalLink,
-  CheckCircle2,
-  Lock,
   Activity,
-  Database,
-  LogIn,
-  UserCheck,
+  AlertTriangle,
   Ban,
+  Briefcase,
+  Building2,
+  Check,
+  CheckCircle2,
+  Crown,
+  Database,
+  Download,
+  Edit3,
+  ExternalLink,
+  Eye,
+  FileText,
+  Layers,
+  Lock,
+  LogIn,
+  Menu,
+  MessageSquare,
+  PauseCircle,
+  PlayCircle,
+  Search,
+  ShieldCheck,
+  Trash2,
+  UserCheck,
+  Users,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
@@ -28,14 +35,32 @@ import { VerificationBadge, ComplianceScoreBadge } from '../components/common/Ba
 import { Modal } from '../components/common/Modal';
 import { FactoryReviewModal } from '../components/admin/FactoryReviewModal';
 import { SupplierRegistrationReviewModal } from '../components/admin/SupplierRegistrationReviewModal';
+import { AdminSectionId, AdminSidebar } from '../components/admin/AdminSidebar';
+import {
+  AdminManagementPanel,
+  BuyerAdminRecord,
+  BuyersPanel,
+  RolesPermissionsPanel,
+} from '../components/admin/AdminGovernancePanels';
+import {
+  RegistrationRequestsPanel,
+  ReportsAnalyticsPanel,
+  SecuritySettingsPanel,
+  VerificationDeskPanel,
+  WebsiteSettingsPanel,
+} from '../components/admin/AdminOperationsPanels';
 import { SupplierRegistrationService } from '../lib/supplierRegistrationService';
 import { SupplierRegistrationData } from '../types/supplierRegistration';
 import { getCertificationExpiryInfo } from '../lib/factoryConstants';
+import { ApiClient } from '../lib/api';
+import { hasPermission, isStaffRole, isSuperAdmin } from '../lib/rbac';
 import {
   AccountStatus,
+  AdminOverviewStats,
   BuyerRequest,
   Factory,
   Job,
+  SiteSettings,
   Supplier,
   UserProfile,
   UserRole,
@@ -43,24 +68,25 @@ import {
 } from '../types';
 import { formatCurrency, formatDate } from '../lib/utils';
 
-type AdminTab = 'overview' | 'factories' | 'suppliers' | 'users' | 'marketplace' | 'audit';
-
 type VerificationTarget =
   | { kind: 'factory'; item: Factory }
   | { kind: 'supplier'; item: Supplier };
 
 const DEFAULT_AUDIT_NOTES: Record<VerificationStatus, string> = {
-  verified: 'Reviewed compliance documentation and profile credentials. Verified valid.',
+  verified: 'Reviewed compliance documentation and profile credentials. Approved & verified.',
   needs_correction: 'Please re-upload clearer documentation with valid registration and expiry dates.',
   rejected: 'Does not meet LinkRMG verification criteria at this time.',
   pending: 'Moved back to pending desk review.',
   draft: 'Moved back to factory draft status.',
   submitted: 'Marked as submitted for compliance queue.',
   under_review: 'Assigned to active LinkRMG compliance desk review.',
+  suspended: 'Suspended pending compliance or policy review.',
 };
 
 const ROLE_BADGE_STYLES: Record<UserRole, string> = {
-  admin: 'bg-rmg-900 text-lime-accent',
+  super_admin: 'bg-rmg-900 text-lime-accent',
+  admin: 'bg-emerald-900 text-emerald-100',
+  moderator: 'bg-amber-100 text-amber-900',
   factory: 'bg-emerald-100 text-emerald-800',
   buyer: 'bg-sky-100 text-sky-800',
   supplier: 'bg-amber-100 text-amber-800',
@@ -74,17 +100,17 @@ const ACCOUNT_STATUS_STYLES: Record<AccountStatus, string> = {
 };
 
 export const AdminPage: React.FC = () => {
-  const { currentUser, profiles, role, login, updateUserProfile } = useAuth();
+  const { currentUser, profiles, role, login, verifyMfaLogin, logout, refreshSession, updateUserProfile } = useAuth();
   const {
     factories,
     suppliers,
     buyerRequests,
-    quotations,
     jobs,
     applications,
     inquiries,
     auditLogs,
     isDbConnected,
+    refreshData,
     updateFactoryVerification,
     verifyCertification,
     verifyFactoryDocument,
@@ -95,33 +121,71 @@ export const AdminPage: React.FC = () => {
     resetToInitialData,
   } = useData();
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+  const [activeSection, setActiveSection] = useState<AdminSectionId>('overview');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Admin gate sign-in state
+  // Admin gate sign-in + optional 2FA state
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [mfaChallengeToken, setMfaChallengeToken] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginLoading, setLoginLoading] = useState(false);
 
-  // Filters
+  // Live SQLite governance state
+  const [overviewStats, setOverviewStats] = useState<AdminOverviewStats | null>(null);
+  const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
+  const [buyers, setBuyers] = useState<BuyerAdminRecord[]>([]);
+  const [staffList, setStaffList] = useState<Array<UserProfile & { activityCount: number }>>([]);
+  const [allDocuments, setAllDocuments] = useState<any[]>([]);
+  const [reportsData, setReportsData] = useState<any>(null);
+  const [siteSettings, setSiteSettings] = useState<SiteSettings | null>(null);
+  const [staffSessions, setStaffSessions] = useState<any[]>([]);
+
+  // Filters, sorting, pagination
   const [factorySearch, setFactorySearch] = useState('');
   const [factoryStatusFilter, setFactoryStatusFilter] = useState<'all' | VerificationStatus>('all');
+  const [factorySort, setFactorySort] = useState<'newest' | 'name' | 'score'>('newest');
+  const [factoryPage, setFactoryPage] = useState(1);
+
   const [supplierSearch, setSupplierSearch] = useState('');
   const [supplierStatusFilter, setSupplierStatusFilter] = useState<'all' | VerificationStatus>('all');
+  const [supplierPage, setSupplierPage] = useState(1);
+
   const [userSearch, setUserSearch] = useState('');
   const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
   const [userStatusFilter, setUserStatusFilter] = useState<'all' | AccountStatus>('all');
+  const [userPage, setUserPage] = useState(1);
+
   const [marketplaceSection, setMarketplaceSection] = useState<'rfqs' | 'jobs' | 'inquiries'>('rfqs');
   const [auditSearch, setAuditSearch] = useState('');
   const [auditEntityFilter, setAuditEntityFilter] = useState<string>('all');
+  const [auditPage, setAuditPage] = useState(1);
 
-  // Verification modal state
+  // Modals
   const [verificationTarget, setVerificationTarget] = useState<VerificationTarget | null>(null);
   const [targetStatus, setTargetStatus] = useState<VerificationStatus>('verified');
   const [auditNote, setAuditNote] = useState('');
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [reviewFactoryId, setReviewFactoryId] = useState<string | null>(null);
+
+  const [editFactoryTarget, setEditFactoryTarget] = useState<Factory | null>(null);
+  const [editFactoryForm, setEditFactoryForm] = useState({ name: '', district: '', address: '', contactEmail: '', contactPhone: '', totalWorkers: 0, internalNotes: '' });
+
+  const [editSupplierTarget, setEditSupplierTarget] = useState<Supplier | null>(null);
+  const [editSupplierForm, setEditSupplierForm] = useState({ companyName: '', category: '', district: '', contactEmail: '', contactPhone: '', internalNotes: '' });
+
+  const [inspectUser, setInspectUser] = useState<UserProfile | null>(null);
+  const [editUserNotes, setEditUserNotes] = useState('');
+
+  const [confirmDelete, setConfirmDelete] = useState<{
+    kind: 'factory' | 'supplier' | 'user' | 'reset';
+    id: string;
+    label: string;
+  } | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+
   const [supplierRegistrations, setSupplierRegistrations] = useState<SupplierRegistrationData[]>(() =>
     SupplierRegistrationService.listAll()
   );
@@ -139,51 +203,120 @@ export const AdminPage: React.FC = () => {
 
   const showBanner = (type: 'success' | 'error', text: string) => {
     setBanner({ type, text });
-    setTimeout(() => setBanner(null), 3500);
+    setTimeout(() => setBanner(null), 4000);
   };
 
-  // Derived metrics
+  const isStaffAuthenticated = Boolean(currentUser && isStaffRole(currentUser.role));
+
+  const refreshAdminWorkspace = useCallback(async () => {
+    if (!currentUser || !isStaffRole(currentUser.role)) return;
+    await refreshData();
+    const tasks: Promise<void>[] = [
+      ApiClient.getAdminOverview()
+        .then((stats) => setOverviewStats(stats))
+        .catch(() => {}),
+    ];
+    if (hasPermission(currentUser, 'users.view')) {
+      tasks.push(
+        ApiClient.getAdminUsers()
+          .then((res) => setAdminUsers(res.users))
+          .catch(() => {})
+      );
+    }
+    if (hasPermission(currentUser, 'buyers.view')) {
+      tasks.push(
+        ApiClient.getAdminBuyers()
+          .then((res) => setBuyers(res.buyers))
+          .catch(() => {})
+      );
+    }
+    if (hasPermission(currentUser, 'documents.review')) {
+      tasks.push(
+        ApiClient.getAdminDocuments()
+          .then((res) => setAllDocuments(res.documents))
+          .catch(() => {})
+      );
+    }
+    if (hasPermission(currentUser, 'reports.view')) {
+      tasks.push(
+        ApiClient.getAdminReports()
+          .then((res) => setReportsData(res))
+          .catch(() => {})
+      );
+    }
+    if (hasPermission(currentUser, 'settings.manage')) {
+      tasks.push(
+        ApiClient.getSiteSettings()
+          .then((res) => setSiteSettings(res.settings))
+          .catch(() => {})
+      );
+    }
+    if (isSuperAdmin(currentUser)) {
+      tasks.push(
+        ApiClient.getAdminStaffList()
+          .then((res) => setStaffList(res.admins))
+          .catch(() => {}),
+        ApiClient.getStaffSessions()
+          .then((res) => setStaffSessions(res.sessions))
+          .catch(() => {})
+      );
+    }
+    await Promise.all(tasks);
+  }, [currentUser, refreshData]);
+
+  useEffect(() => {
+    if (isStaffAuthenticated) {
+      refreshAdminWorkspace();
+    }
+  }, [isStaffAuthenticated, refreshAdminWorkspace]);
+
+  // Derived metrics (fallback to bootstrap data if SQLite overview is loading)
+  const effectiveUsers = adminUsers.length > 0 ? adminUsers : profiles;
   const pendingFactories = useMemo(
     () =>
-      factories.filter(
-        (f) =>
-          f.verificationStatus === 'pending' ||
-          f.verificationStatus === 'submitted' ||
-          f.verificationStatus === 'under_review'
+      factories.filter((f) =>
+        ['pending', 'submitted', 'under_review'].includes(f.verificationStatus)
       ),
     [factories]
   );
-  const verifiedFactoriesCount = useMemo(
-    () => factories.filter((f) => f.verificationStatus === 'verified').length,
-    [factories]
-  );
   const pendingSuppliers = useMemo(
-    () => suppliers.filter((s) => s.verificationStatus === 'pending'),
+    () => suppliers.filter((s) => ['pending', 'under_review'].includes(s.verificationStatus)),
     [suppliers]
   );
-  const verifiedSuppliersCount = useMemo(
-    () => suppliers.filter((s) => s.verificationStatus === 'verified').length,
-    [suppliers]
+  const pendingBuyersCount = useMemo(
+    () =>
+      buyers.filter((b) =>
+        ['pending', 'under_review'].includes(b.buyerVerificationStatus || 'pending')
+      ).length,
+    [buyers]
   );
-  const suspendedUsersCount = useMemo(
-    () => profiles.filter((p) => p.accountStatus === 'suspended').length,
-    [profiles]
-  );
-  const totalPendingVerifications = pendingFactories.length + pendingSuppliers.length;
 
-  // Filtered lists
+  // Filtered + Sorted + Paginated lists
+  const pageSize = 8;
+
   const filteredFactories = useMemo(() => {
     const q = factorySearch.trim().toLowerCase();
-    return factories.filter((f) => {
+    const list = factories.filter((f) => {
       const matchesStatus = factoryStatusFilter === 'all' || f.verificationStatus === factoryStatusFilter;
+      const ownerMatch = effectiveUsers.find((u) => u.id === f.ownerId);
       const matchesQuery =
         !q ||
         f.name.toLowerCase().includes(q) ||
         f.district.toLowerCase().includes(q) ||
-        (f.industrialArea || '').toLowerCase().includes(q);
+        f.contactEmail.toLowerCase().includes(q) ||
+        (f.industrialArea || '').toLowerCase().includes(q) ||
+        (ownerMatch?.fullName || '').toLowerCase().includes(q) ||
+        (ownerMatch?.email || '').toLowerCase().includes(q);
       return matchesStatus && matchesQuery;
     });
-  }, [factories, factorySearch, factoryStatusFilter]);
+    return [...list].sort((a, b) => {
+      if (factorySort === 'name') return a.name.localeCompare(b.name);
+      if (factorySort === 'score') return b.complianceScore - a.complianceScore;
+      return String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt));
+    });
+  }, [factories, factorySearch, factoryStatusFilter, factorySort, effectiveUsers]);
+
+  const pagedFactories = filteredFactories.slice((factoryPage - 1) * pageSize, factoryPage * pageSize);
 
   const filteredSuppliers = useMemo(() => {
     const q = supplierSearch.trim().toLowerCase();
@@ -193,24 +326,30 @@ export const AdminPage: React.FC = () => {
         !q ||
         s.companyName.toLowerCase().includes(q) ||
         s.category.toLowerCase().includes(q) ||
+        s.contactEmail.toLowerCase().includes(q) ||
         s.district.toLowerCase().includes(q);
       return matchesStatus && matchesQuery;
     });
   }, [suppliers, supplierSearch, supplierStatusFilter]);
 
+  const pagedSuppliers = filteredSuppliers.slice((supplierPage - 1) * pageSize, supplierPage * pageSize);
+
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
-    return profiles.filter((u) => {
+    return effectiveUsers.filter((u) => {
       const matchesRole = userRoleFilter === 'all' || u.role === userRoleFilter;
       const matchesStatus = userStatusFilter === 'all' || u.accountStatus === userStatusFilter;
       const matchesQuery =
         !q ||
         u.fullName.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q) ||
         (u.companyName || '').toLowerCase().includes(q);
       return matchesRole && matchesStatus && matchesQuery;
     });
-  }, [profiles, userSearch, userRoleFilter, userStatusFilter]);
+  }, [effectiveUsers, userSearch, userRoleFilter, userStatusFilter]);
+
+  const pagedUsers = filteredUsers.slice((userPage - 1) * pageSize, userPage * pageSize);
 
   const filteredAuditLogs = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
@@ -220,10 +359,13 @@ export const AdminPage: React.FC = () => {
         !q ||
         log.action.toLowerCase().includes(q) ||
         log.actorName.toLowerCase().includes(q) ||
+        (log.actorEmail || '').toLowerCase().includes(q) ||
         (log.details || '').toLowerCase().includes(q);
       return matchesEntity && matchesQuery;
     });
   }, [auditLogs, auditSearch, auditEntityFilter]);
+
+  const pagedAuditLogs = filteredAuditLogs.slice((auditPage - 1) * 12, auditPage * 12);
 
   // Handlers
   const openVerificationModal = (target: VerificationTarget, status: VerificationStatus) => {
@@ -232,7 +374,7 @@ export const AdminPage: React.FC = () => {
     setAuditNote(DEFAULT_AUDIT_NOTES[status]);
   };
 
-  const handleConfirmVerification = (e: React.FormEvent) => {
+  const handleConfirmVerification = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!verificationTarget) return;
 
@@ -246,21 +388,22 @@ export const AdminPage: React.FC = () => {
 
     setVerificationTarget(null);
     setAuditNote('');
+    setTimeout(() => {
+      refreshAdminWorkspace();
+    }, 350);
   };
 
   const handleUserUpdate = async (
     user: UserProfile,
     updates: { role?: UserRole; accountStatus?: AccountStatus }
   ) => {
-    if (currentUser?.id === user.id) {
-      if (updates.accountStatus && updates.accountStatus !== 'active') {
-        showBanner('error', 'You cannot suspend or deactivate your own active admin account.');
-        return;
-      }
-      if (updates.role && updates.role !== 'admin') {
-        showBanner('error', 'You cannot remove admin privileges from your own active session.');
-        return;
-      }
+    if (user.role === 'super_admin' || user.isOwner) {
+      showBanner('error', 'The original Super Admin owner account is protected and cannot be modified here.');
+      return;
+    }
+    if (currentUser?.id === user.id && updates.accountStatus && updates.accountStatus !== 'active') {
+      showBanner('error', 'You cannot suspend or deactivate your own active account.');
+      return;
     }
 
     setUpdatingUserId(user.id);
@@ -274,7 +417,81 @@ export const AdminPage: React.FC = () => {
     if (res.auditLog) {
       appendAuditLog(res.auditLog);
     }
+    await refreshAdminWorkspace();
     showBanner('success', `Updated account settings for ${user.fullName}.`);
+  };
+
+  const handleSaveFactoryEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editFactoryTarget) return;
+    setActionBusy(true);
+    try {
+      await ApiClient.editFactoryAdmin(editFactoryTarget.id, editFactoryForm);
+      await refreshAdminWorkspace();
+      setEditFactoryTarget(null);
+      showBanner('success', `Updated factory "${editFactoryForm.name}".`);
+    } catch (err: any) {
+      showBanner('error', err.message || 'Failed to update factory.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveSupplierEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editSupplierTarget) return;
+    setActionBusy(true);
+    try {
+      await ApiClient.editSupplierAdmin(editSupplierTarget.id, editSupplierForm);
+      await refreshAdminWorkspace();
+      setEditSupplierTarget(null);
+      showBanner('success', `Updated supplier "${editSupplierForm.companyName}".`);
+    } catch (err: any) {
+      showBanner('error', err.message || 'Failed to update supplier.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleSaveUserNotes = async () => {
+    if (!inspectUser) return;
+    setActionBusy(true);
+    try {
+      await ApiClient.editUserAdmin(inspectUser.id, { internalNotes: editUserNotes });
+      await refreshAdminWorkspace();
+      setInspectUser(null);
+      showBanner('success', `Saved internal notes for ${inspectUser.fullName}.`);
+    } catch (err: any) {
+      showBanner('error', err.message || 'Unable to save notes.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleConfirmDestructive = async () => {
+    if (!confirmDelete) return;
+    setActionBusy(true);
+    try {
+      if (confirmDelete.kind === 'factory') {
+        await ApiClient.deleteFactoryAdmin(confirmDelete.id);
+        showBanner('success', `Deleted factory "${confirmDelete.label}".`);
+      } else if (confirmDelete.kind === 'supplier') {
+        await ApiClient.deleteSupplierAdmin(confirmDelete.id);
+        showBanner('success', `Deleted supplier "${confirmDelete.label}".`);
+      } else if (confirmDelete.kind === 'user') {
+        await ApiClient.deleteUserAdmin(confirmDelete.id);
+        showBanner('success', `Deleted user account "${confirmDelete.label}".`);
+      } else if (confirmDelete.kind === 'reset') {
+        resetToInitialData();
+        showBanner('success', 'Database refreshed with clean default seed dataset.');
+      }
+      await refreshAdminWorkspace();
+      setConfirmDelete(null);
+    } catch (err: any) {
+      showBanner('error', err.message || 'Operation failed.');
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   const handleRfqStatusChange = (rfq: BuyerRequest, status: BuyerRequest['status']) => {
@@ -287,30 +504,42 @@ export const AdminPage: React.FC = () => {
     showBanner('success', `Job "${job.title}" updated to ${status}.`);
   };
 
-  const handleResetData = () => {
-    if (window.confirm('Reset all factories, suppliers, RFQs, jobs, and audit logs to the default sample dataset?')) {
-      resetToInitialData();
-      showBanner('success', 'Database refreshed with default LinkRMG seed dataset.');
-    }
-  };
-
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
     setLoginLoading(true);
     const result = await login(loginEmail, loginPassword);
     setLoginLoading(false);
+    if (result.mfaRequired && result.mfaChallengeToken) {
+      setMfaChallengeToken(result.mfaChallengeToken);
+      return;
+    }
     if (!result.ok) {
       setLoginError(result.error || 'Unable to sign in.');
       return;
     }
-    if (result.user && result.user.role !== 'admin') {
-      setLoginError('This account does not have administrator privileges.');
+    if (result.user && !isStaffRole(result.user.role)) {
+      setLoginError('Access Denied: this account does not have Super Admin, Admin, or Moderator privileges.');
     }
   };
 
-  // Role gate: require admin role to access governance tools
-  if (!currentUser || role !== 'admin') {
+  const handleAdminMfaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaChallengeToken) return;
+    setLoginError(null);
+    setLoginLoading(true);
+    const result = await verifyMfaLogin(mfaChallengeToken, mfaCode);
+    setLoginLoading(false);
+    if (!result.ok) {
+      setLoginError(result.error || 'Invalid 2FA verification code.');
+      return;
+    }
+    setMfaChallengeToken(null);
+    setMfaCode('');
+  };
+
+  // Strict RBAC Role Gate: regular users cannot access Admin Dashboard
+  if (!currentUser || !isStaffRole(role)) {
     return (
       <div className="bg-surface-muted min-h-screen py-14 px-4 sm:px-6 lg:px-8 flex items-center justify-center">
         <div className="max-w-lg w-full bg-white rounded-3xl border border-gray-200 shadow-sm p-8 space-y-6">
@@ -320,7 +549,7 @@ export const AdminPage: React.FC = () => {
             </div>
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-rmg-700">
-                Restricted Area
+                Protected Governance Portal
               </span>
               <h1 className="text-xl font-extrabold text-gray-900">
                 Admin Console Access Required
@@ -330,50 +559,96 @@ export const AdminPage: React.FC = () => {
 
           <p className="text-xs text-gray-600 leading-relaxed">
             {currentUser
-              ? `You are currently signed in as ${currentUser.fullName} (${role.toUpperCase()}). Sign in with an authorized administrator account to manage verifications, users, and marketplace governance.`
-              : 'Please sign in with an authorized LinkRMG administrator account to access governance, user management, and verification tools.'}
+              ? `Signed in as ${currentUser.fullName} (${role.toUpperCase()}). Regular accounts cannot access governance tools. Sign in with an authorized Super Admin, Admin, or Moderator account.`
+              : 'Please sign in with an authorized Super Admin, Admin, or Moderator account to access LinkRMG governance tools.'}
           </p>
 
-          <form onSubmit={handleAdminLogin} className="space-y-3 text-xs">
-            {loginError && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-medium">
-                {loginError}
+          {mfaChallengeToken ? (
+            <form onSubmit={handleAdminMfaSubmit} className="space-y-3 text-xs">
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 font-medium">
+                Enter your 6-digit TOTP authenticator code or recovery backup code for <strong>{loginEmail}</strong>.
               </div>
-            )}
-            <div>
-              <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">
-                Admin Email
-              </label>
-              <input
-                type="email"
-                required
-                value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="Enter authorized admin email"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">
-                Password
-              </label>
-              <input
-                type="password"
-                required
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loginLoading}
-              className="w-full py-2.5 px-4 rounded-xl bg-rmg-900 hover:bg-rmg-800 text-white font-bold flex items-center justify-center gap-2 transition-colors"
-            >
-              <LogIn className="w-4 h-4" />
-              <span>{loginLoading ? 'Verifying...' : 'Sign In as Admin'}</span>
-            </button>
-          </form>
+              {loginError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-medium">
+                  {loginError}
+                </div>
+              )}
+              <div>
+                <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">
+                  2FA Verification Code
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder="123456"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 font-mono text-sm tracking-widest"
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMfaChallengeToken(null);
+                    setMfaCode('');
+                  }}
+                  className="px-4 py-2.5 rounded-xl border border-gray-200 font-semibold text-gray-600"
+                >
+                  Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={loginLoading}
+                  className="flex-1 py-2.5 px-4 rounded-xl bg-rmg-900 hover:bg-rmg-800 text-white font-bold"
+                >
+                  {loginLoading ? 'Verifying...' : 'Verify 2FA & Enter Console'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleAdminLogin} className="space-y-3 text-xs">
+              {loginError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-medium">
+                  {loginError}
+                </div>
+              )}
+              <div>
+                <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">
+                  Staff Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="Enter authorized staff email"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={loginLoading}
+                className="w-full py-2.5 px-4 rounded-xl bg-rmg-900 hover:bg-rmg-800 text-white font-bold flex items-center justify-center gap-2 transition-colors"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>{loginLoading ? 'Verifying...' : 'Sign In to Admin Console'}</span>
+              </button>
+            </form>
+          )}
 
           <div className="text-center text-xs text-gray-500">
             <Link to="/" className="font-semibold text-rmg-800 hover:underline">
@@ -385,14 +660,42 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  const tabs: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
-    { id: 'overview', label: 'Overview', icon: Activity },
-    { id: 'factories', label: 'Factories', icon: Building2, badge: pendingFactories.length || undefined },
-    { id: 'suppliers', label: 'Suppliers', icon: Layers, badge: pendingSuppliers.length || undefined },
-    { id: 'users', label: 'Users & Roles', icon: Users, badge: profiles.length },
-    { id: 'marketplace', label: 'Marketplace', icon: FileText },
-    { id: 'audit', label: 'Audit Logs', icon: ShieldCheck },
-  ];
+  const canManageAdmins = isSuperAdmin(currentUser);
+  const canApproveFactories = hasPermission(currentUser, 'factories.approve');
+  const canRejectFactories = hasPermission(currentUser, 'factories.reject');
+  const canEditFactories = hasPermission(currentUser, 'factories.edit');
+  const canDeleteFactories = hasPermission(currentUser, 'factories.delete');
+  const canApproveSuppliers = hasPermission(currentUser, 'suppliers.approve');
+  const canEditSuppliers = hasPermission(currentUser, 'suppliers.edit');
+  const canDeleteSuppliers = hasPermission(currentUser, 'suppliers.delete');
+  const canEditUsers = hasPermission(currentUser, 'users.edit');
+  const canSuspendUsers = hasPermission(currentUser, 'users.suspend');
+  const canDeleteUsers = hasPermission(currentUser, 'users.delete');
+  const canManageContent = hasPermission(currentUser, 'content.manage');
+  const canExportReports = hasPermission(currentUser, 'reports.export');
+
+  const kpis = overviewStats || {
+    totalUsers: effectiveUsers.length,
+    totalFactories: factories.length,
+    totalSuppliers: suppliers.length,
+    totalBuyers: buyers.length || effectiveUsers.filter((u) => u.role === 'buyer').length,
+    pendingFactoryApprovals: pendingFactories.length,
+    pendingSupplierApprovals: pendingSuppliers.length,
+    pendingBuyerApprovals: pendingBuyersCount,
+    approvedRegistrations:
+      factories.filter((f) => f.verificationStatus === 'verified').length +
+      suppliers.filter((s) => s.verificationStatus === 'verified').length,
+    rejectedRegistrations:
+      factories.filter((f) => f.verificationStatus === 'rejected').length +
+      suppliers.filter((s) => s.verificationStatus === 'rejected').length,
+    suspendedRecords:
+      factories.filter((f) => f.verificationStatus === 'suspended').length +
+      effectiveUsers.filter((u) => u.accountStatus === 'suspended').length,
+    totalRfqs: buyerRequests.length,
+    totalJobs: jobs.length,
+    totalInquiries: inquiries.length,
+    recentRegistrations: [],
+  };
 
   const modalEntityName =
     verificationTarget?.kind === 'factory'
@@ -400,996 +703,1156 @@ export const AdminPage: React.FC = () => {
       : verificationTarget?.item.companyName;
 
   return (
-    <div className="bg-surface-muted min-h-screen py-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
-        {/* Top Admin Header */}
-        <div className="bg-rmg-900 text-white rounded-3xl p-6 sm:p-8 shadow-sm border border-rmg-800 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-lime-accent text-rmg-950 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-8 h-8" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs bg-rmg-800 text-lime-accent font-bold px-2.5 py-0.5 rounded-full uppercase">
-                  Platform Admin Console
-                </span>
-                <span
-                  className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1 ${
-                    isDbConnected ? 'bg-emerald-900/70 text-emerald-300' : 'bg-amber-900/70 text-amber-200'
-                  }`}
-                >
-                  <Database className="w-3 h-3" />
-                  {isDbConnected ? 'SQLite Live Sync' : 'Local Cache Mode'}
-                </span>
-              </div>
-              <h1 className="text-2xl font-extrabold text-white mt-1.5">
-                LinkRMG Governance & Operations Center
-              </h1>
-              <p className="text-xs text-rmg-200 mt-0.5">
-                Signed in as {currentUser.fullName} ({currentUser.email}) • {totalPendingVerifications} verification items awaiting review
-              </p>
-            </div>
-          </div>
+    <div className="bg-surface-muted min-h-screen py-6 sm:py-8">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col lg:flex-row gap-6">
+        <AdminSidebar
+          currentUser={currentUser}
+          activeSection={activeSection}
+          onSelectSection={setActiveSection}
+          badges={{
+            factories: pendingFactories.length,
+            suppliers: pendingSuppliers.length,
+            buyers: pendingBuyersCount,
+            users: effectiveUsers.length,
+            requests: pendingFactories.length + pendingSuppliers.length + pendingBuyersCount,
+            verification: allDocuments.filter((d) =>
+              ['pending', 'under_review', 'submitted'].includes(d.verificationStatus)
+            ).length,
+          }}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+        />
 
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              onClick={handleResetData}
-              className="px-4 py-2.5 bg-rmg-800 hover:bg-rmg-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 border border-rmg-700 transition-colors"
-            >
-              <RotateCcw className="w-4 h-4 text-lime-accent" />
-              <span>Reset Seed Dataset</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Status Banner */}
-        {banner && (
-          <div
-            className={`p-4 rounded-2xl text-xs font-bold flex items-center gap-2 border ${
-              banner.type === 'success'
-                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                : 'bg-rose-50 text-rose-900 border-rose-200'
-            }`}
-          >
-            {banner.type === 'success' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-            )}
-            <span>{banner.text}</span>
-          </div>
-        )}
-
-        {/* Navigation Tabs */}
-        <div className="bg-white rounded-2xl border border-gray-200 p-2 shadow-sm flex flex-wrap gap-1.5">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
+        <div className="flex-1 min-w-0 space-y-6">
+          {/* Top Header Bar */}
+          <div className="bg-rmg-900 text-white rounded-3xl p-5 sm:p-6 shadow-sm border border-rmg-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
               <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
-                  isActive
-                    ? 'bg-rmg-900 text-white shadow-sm'
-                    : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900'
-                }`}
+                type="button"
+                onClick={() => setMobileSidebarOpen(true)}
+                className="lg:hidden p-2 rounded-xl bg-rmg-800 text-white"
+                aria-label="Open admin sidebar"
               >
-                <Icon className={`w-4 h-4 ${isActive ? 'text-lime-accent' : 'text-gray-400'}`} />
-                <span>{tab.label}</span>
-                {tab.badge !== undefined && (
+                <Menu className="w-5 h-5" />
+              </button>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] bg-rmg-800 text-lime-accent font-extrabold px-2.5 py-0.5 rounded-full uppercase">
+                    {isSuperAdmin(currentUser)
+                      ? 'Super Admin Owner Console'
+                      : currentUser.role === 'admin'
+                        ? 'Admin Governance Console'
+                        : 'Compliance Moderator Desk'}
+                  </span>
                   <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                      isActive ? 'bg-rmg-800 text-lime-accent' : 'bg-gray-100 text-gray-700'
+                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1 ${
+                      isDbConnected ? 'bg-emerald-900/70 text-emerald-300' : 'bg-amber-900/70 text-amber-200'
                     }`}
                   >
-                    {tab.badge}
+                    <Database className="w-3 h-3" />
+                    {isDbConnected ? 'SQLite Live DB' : 'Offline Cache'}
                   </span>
-                )}
+                </div>
+                <h1 className="text-xl sm:text-2xl font-extrabold text-white mt-1">
+                  LinkRMG Enterprise Governance
+                </h1>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              {canManageContent && (
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('audit')}
+                  className="px-3.5 py-2 rounded-xl bg-rmg-800 hover:bg-rmg-700 text-rmg-100 font-bold"
+                >
+                  Audit Logs ({auditLogs.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={logout}
+                className="px-3.5 py-2 rounded-xl bg-rose-600/90 hover:bg-rose-600 text-white font-bold"
+              >
+                Secure Sign Out
               </button>
-            );
-          })}
-        </div>
-
-        {/* TAB 1: OVERVIEW */}
-        {activeTab === 'overview' && (
-          <div className="space-y-6">
-            {/* KPI Grid */}
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
-                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                  Registered Users
-                </span>
-                <div className="text-2xl font-black text-gray-900 mt-1">{profiles.length}</div>
-                <span className="text-xs text-gray-500 font-medium">
-                  {suspendedUsersCount} suspended
-                </span>
-              </div>
-
-              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
-                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                  Factories
-                </span>
-                <div className="text-2xl font-black text-gray-900 mt-1">{factories.length}</div>
-                <span className="text-xs text-emerald-700 font-semibold">
-                  {verifiedFactoriesCount} verified
-                </span>
-              </div>
-
-              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
-                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                  Suppliers
-                </span>
-                <div className="text-2xl font-black text-gray-900 mt-1">{suppliers.length}</div>
-                <span className="text-xs text-emerald-700 font-semibold">
-                  {verifiedSuppliersCount} verified
-                </span>
-              </div>
-
-              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
-                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                  Pending Audits
-                </span>
-                <div className="text-2xl font-black text-amber-600 mt-1">
-                  {totalPendingVerifications}
-                </div>
-                <span className="text-xs text-gray-500 font-medium">
-                  {pendingFactories.length}F / {pendingSuppliers.length}S
-                </span>
-              </div>
-
-              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
-                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                  Buyer RFQs
-                </span>
-                <div className="text-2xl font-black text-gray-900 mt-1">{buyerRequests.length}</div>
-                <span className="text-xs text-gray-500 font-medium">
-                  {quotations.length} quotations
-                </span>
-              </div>
-
-              <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
-                <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                  Jobs & Inquiries
-                </span>
-                <div className="text-2xl font-black text-gray-900 mt-1">
-                  {jobs.length + inquiries.length}
-                </div>
-                <span className="text-xs text-gray-500 font-medium">
-                  {jobs.length} jobs • {inquiries.length} threads
-                </span>
-              </div>
             </div>
+          </div>
 
-            {/* Action Queues + Recent Audit */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Pending Verification Queue */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-base font-bold text-gray-900">Pending Verification Queue</h2>
-                    <p className="text-xs text-gray-500">
-                      Factories and suppliers waiting for compliance review.
-                    </p>
-                  </div>
-                  <span className="text-xs font-bold bg-amber-100 text-amber-900 px-2.5 py-1 rounded-full">
-                    {totalPendingVerifications} pending
+          {banner && (
+            <div
+              className={`p-4 rounded-2xl text-xs font-bold flex items-center gap-2 border ${
+                banner.type === 'success'
+                  ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                  : 'bg-rose-50 text-rose-900 border-rose-200'
+              }`}
+            >
+              {banner.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              )}
+              <span>{banner.text}</span>
+            </div>
+          )}
+
+          {/* 1. OVERVIEW DASHBOARD */}
+          {activeSection === 'overview' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-4">
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
+                    Total Registered Users
+                  </span>
+                  <div className="text-2xl font-black text-gray-900 mt-1">{kpis.totalUsers}</div>
+                  <span className="text-xs text-gray-500">{kpis.suspendedRecords} suspended record(s)</span>
+                </div>
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
+                    Total Factories
+                  </span>
+                  <div className="text-2xl font-black text-gray-900 mt-1">{kpis.totalFactories}</div>
+                  <span className="text-xs text-amber-700 font-semibold">
+                    {kpis.pendingFactoryApprovals} pending approval
                   </span>
                 </div>
-
-                {totalPendingVerifications === 0 ? (
-                  <div className="p-6 text-center bg-surface-muted rounded-xl text-xs text-gray-500">
-                    All factories and suppliers have been reviewed.
-                  </div>
-                ) : (
-                  <div className="divide-y divide-gray-100 text-xs">
-                    {pendingFactories.map((fac) => (
-                      <div key={fac.id} className="py-3 flex items-center justify-between gap-3">
-                        <div>
-                          <div className="font-bold text-gray-900">{fac.name}</div>
-                          <div className="text-gray-500">
-                            Factory • {fac.district} • {fac.certifications.length} certs
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={() => openVerificationModal({ kind: 'factory', item: fac }, 'verified')}
-                            className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
-                          >
-                            Verify
-                          </button>
-                          <button
-                            onClick={() => setActiveTab('factories')}
-                            className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 font-semibold"
-                          >
-                            Review
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                    {pendingSuppliers.map((sup) => (
-                      <div key={sup.id} className="py-3 flex items-center justify-between gap-3">
-                        <div>
-                          <div className="font-bold text-gray-900">{sup.companyName}</div>
-                          <div className="text-gray-500">
-                            Supplier • {sup.category} • {sup.district}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={() => openVerificationModal({ kind: 'supplier', item: sup }, 'verified')}
-                            className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
-                          >
-                            Verify
-                          </button>
-                          <button
-                            onClick={() => setActiveTab('suppliers')}
-                            className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 font-semibold"
-                          >
-                            Review
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
+                    Total Suppliers
+                  </span>
+                  <div className="text-2xl font-black text-gray-900 mt-1">{kpis.totalSuppliers}</div>
+                  <span className="text-xs text-amber-700 font-semibold">
+                    {kpis.pendingSupplierApprovals} pending approval
+                  </span>
+                </div>
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
+                    Total Buyers
+                  </span>
+                  <div className="text-2xl font-black text-gray-900 mt-1">{kpis.totalBuyers}</div>
+                  <span className="text-xs text-amber-700 font-semibold">
+                    {kpis.pendingBuyerApprovals} pending verification
+                  </span>
+                </div>
+                <div className="bg-white p-5 rounded-2xl border border-gray-200 shadow-sm">
+                  <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
+                    Approved vs Rejected
+                  </span>
+                  <div className="text-2xl font-black text-emerald-700 mt-1">{kpis.approvedRegistrations}</div>
+                  <span className="text-xs text-rose-600 font-semibold">
+                    {kpis.rejectedRegistrations} rejected
+                  </span>
+                </div>
               </div>
 
-              {/* Recent Audit Activity */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-base font-bold text-gray-900">Recent Governance Activity</h2>
-                    <p className="text-xs text-gray-500">Latest logged actions across the platform.</p>
-                  </div>
-                  <button
-                    onClick={() => setActiveTab('audit')}
-                    className="text-xs font-bold text-rmg-800 hover:underline"
-                  >
-                    View all →
-                  </button>
-                </div>
-
-                <div className="divide-y divide-gray-100 text-xs">
-                  {auditLogs.slice(0, 6).map((log) => (
-                    <div key={log.id} className="py-2.5 flex items-start justify-between gap-3">
-                      <div>
-                        <div className="font-bold text-gray-900">{log.action}</div>
-                        <div className="text-gray-500 line-clamp-1">{log.details}</div>
-                      </div>
-                      <span className="text-[11px] text-gray-400 shrink-0">
-                        {formatDate(log.createdAt)}
-                      </span>
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-base font-bold text-gray-900">Recent Registration Activity</h2>
+                      <p className="text-xs text-gray-500">Latest factories, suppliers, buyers, and users in SQLite.</p>
                     </div>
-                  ))}
-                  {auditLogs.length === 0 && (
-                    <div className="p-6 text-center text-gray-500">No audit logs recorded yet.</div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 2: FACTORIES VERIFICATION */}
-        {activeTab === 'factories' && (
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-sm space-y-5">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                  <Building2 className="w-5 h-5 text-emerald-700" />
-                  <span>Factory Verification & Compliance Queue</span>
-                </h2>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Review uploaded certifications, workforce data, and audit scores before granting verified status.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={factorySearch}
-                    onChange={(e) => setFactorySearch(e.target.value)}
-                    placeholder="Search factory or district..."
-                    className="pl-9 pr-3 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
-                  />
-                </div>
-                <select
-                  value={factoryStatusFilter}
-                  onChange={(e) => setFactoryStatusFilter(e.target.value as 'all' | VerificationStatus)}
-                  className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="submitted">Submitted</option>
-                  <option value="under_review">Under Review</option>
-                  <option value="pending">Pending</option>
-                  <option value="needs_correction">Changes Requested</option>
-                  <option value="verified">Verified</option>
-                  <option value="rejected">Rejected</option>
-                  <option value="draft">Draft</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-gray-200 bg-gray-50">
-                    <th className="p-3 font-bold text-gray-700">Factory & Location</th>
-                    <th className="p-3 font-bold text-gray-700">Audit Score</th>
-                    <th className="p-3 font-bold text-gray-700">Certifications</th>
-                    <th className="p-3 font-bold text-gray-700">Status</th>
-                    <th className="p-3 font-bold text-gray-700 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {filteredFactories.map((fac) => (
-                    <tr key={fac.id} className="hover:bg-gray-50">
-                      <td className="p-3">
-                        <div className="flex items-center gap-1.5">
-                          <strong className="text-gray-900 font-bold text-sm">{fac.name}</strong>
-                          <Link
-                            to={`/factories/${fac.slug}`}
-                            className="text-rmg-700 hover:text-rmg-900"
-                            title="Open factory profile"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </Link>
-                        </div>
-                        <span className="text-gray-500">
-                          {fac.district} • {fac.totalWorkers.toLocaleString()} workers •{' '}
-                          {fac.manufacturingTypes.join(', ')}
-                        </span>
-                      </td>
-                      <td className="p-3">
-                        <ComplianceScoreBadge score={fac.complianceScore} />
-                      </td>
-                      <td className="p-3">
-                        <div className="flex flex-wrap gap-1 max-w-xs">
-                          {fac.certifications.length > 0 ? (
-                            fac.certifications.map((c) => {
-                              const exp = getCertificationExpiryInfo(c.expiryDate);
-                              const isAlert = exp.status === 'Expired' || exp.status === 'Expiring Soon';
-                              return (
-                                <span
-                                  key={c.id}
-                                  className={`text-[10px] px-2 py-0.5 rounded font-medium border ${
-                                    isAlert
-                                      ? 'bg-amber-50 text-amber-900 border-amber-300'
-                                      : c.verificationStatus === 'verified'
-                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                      : 'bg-gray-100 text-gray-800 border-gray-200'
-                                  }`}
-                                >
-                                  {c.certificationName || c.certificationType}
-                                  {isAlert ? ` (${exp.status})` : ''}
-                                </span>
-                              );
-                            })
-                          ) : (
-                            <span className="text-gray-400">None submitted</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="p-3">
-                        <VerificationBadge status={fac.verificationStatus} size="sm" />
-                      </td>
-                      <td className="p-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => setReviewFactoryId(fac.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-rmg-900 hover:bg-rmg-800 text-white font-bold"
-                          >
-                            Review Docs
-                          </button>
-                          {fac.verificationStatus !== 'verified' && (
-                            <button
-                              onClick={() => openVerificationModal({ kind: 'factory', item: fac }, 'verified')}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold flex items-center gap-1 shadow-sm"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Verify</span>
-                            </button>
-                          )}
-                          {fac.verificationStatus !== 'needs_correction' && (
-                            <button
-                              onClick={() =>
-                                openVerificationModal({ kind: 'factory', item: fac }, 'needs_correction')
-                              }
-                              className="px-2.5 py-1.5 rounded-lg bg-sky-100 text-sky-800 hover:bg-sky-200 font-bold flex items-center gap-1"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5" />
-                              <span>Correction</span>
-                            </button>
-                          )}
-                          {fac.verificationStatus !== 'rejected' && (
-                            <button
-                              onClick={() => openVerificationModal({ kind: 'factory', item: fac }, 'rejected')}
-                              className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-rose-600 hover:bg-rose-50 font-bold"
-                              title="Reject profile"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredFactories.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="p-8 text-center text-gray-500">
-                        No factories match the current filter.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 3: SUPPLIERS VERIFICATION */}
-        {activeTab === 'suppliers' && (
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-sm space-y-5">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                  <Layers className="w-5 h-5 text-emerald-700" />
-                  <span>Supplier & Mill Verification Queue</span>
-                </h2>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Verify fabric mills, trims & accessories suppliers, and testing laboratories.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={supplierSearch}
-                    onChange={(e) => setSupplierSearch(e.target.value)}
-                    placeholder="Search supplier or category..."
-                    className="pl-9 pr-3 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
-                  />
-                </div>
-                <select
-                  value={supplierStatusFilter}
-                  onChange={(e) => setSupplierStatusFilter(e.target.value as 'all' | VerificationStatus)}
-                  className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="pending">Pending</option>
-                  <option value="verified">Verified</option>
-                  <option value="needs_correction">Needs Correction</option>
-                  <option value="rejected">Rejected</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-gray-200 bg-gray-50">
-                    <th className="p-3 font-bold text-gray-700">Supplier Company</th>
-                    <th className="p-3 font-bold text-gray-700">Category & Catalog</th>
-                    <th className="p-3 font-bold text-gray-700">Contact</th>
-                    <th className="p-3 font-bold text-gray-700">Status</th>
-                    <th className="p-3 font-bold text-gray-700 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {filteredSuppliers.map((sup) => (
-                    <tr key={sup.id} className="hover:bg-gray-50">
-                      <td className="p-3">
-                        <strong className="text-gray-900 font-bold text-sm block">{sup.companyName}</strong>
-                        <span className="text-gray-500">{sup.district}, Bangladesh</span>
-                      </td>
-                      <td className="p-3">
-                        <div className="font-semibold text-gray-800">{sup.category}</div>
-                        <span className="text-gray-500">{sup.products.length} catalog items</span>
-                      </td>
-                      <td className="p-3 text-gray-600">
-                        <div>{sup.contactEmail}</div>
-                        <div className="text-gray-400">{sup.contactPhone}</div>
-                      </td>
-                      <td className="p-3">
-                        <VerificationBadge status={sup.verificationStatus} size="sm" />
-                      </td>
-                      <td className="p-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {(() => {
-                            const matchedReg = supplierRegistrations.find(
-                              (r) =>
-                                r.linkedSupplierId === sup.id ||
-                                r.companyInfo.companyName.toLowerCase() === sup.companyName.toLowerCase()
-                            );
-                            if (!matchedReg) return null;
-                            return (
-                              <button
-                                onClick={() => setReviewSupplierRegId(matchedReg.id)}
-                                className="px-2.5 py-1.5 rounded-lg bg-rmg-900 hover:bg-rmg-800 text-white font-bold"
-                              >
-                                Review Certs
-                              </button>
-                            );
-                          })()}
-                          {sup.verificationStatus !== 'verified' && (
-                            <button
-                              onClick={() => openVerificationModal({ kind: 'supplier', item: sup }, 'verified')}
-                              className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold flex items-center gap-1 shadow-sm"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Verify</span>
-                            </button>
-                          )}
-                          {sup.verificationStatus !== 'needs_correction' && (
-                            <button
-                              onClick={() =>
-                                openVerificationModal({ kind: 'supplier', item: sup }, 'needs_correction')
-                              }
-                              className="px-2.5 py-1.5 rounded-lg bg-sky-100 text-sky-800 hover:bg-sky-200 font-bold flex items-center gap-1"
-                            >
-                              <AlertTriangle className="w-3.5 h-3.5" />
-                              <span>Correction</span>
-                            </button>
-                          )}
-                          {sup.verificationStatus !== 'rejected' && (
-                            <button
-                              onClick={() => openVerificationModal({ kind: 'supplier', item: sup }, 'rejected')}
-                              className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-rose-600 hover:bg-rose-50 font-bold"
-                              title="Reject supplier"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredSuppliers.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="p-8 text-center text-gray-500">
-                        No suppliers match the current filter.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 4: USERS & ROLES */}
-        {activeTab === 'users' && (
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-sm space-y-5">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                  <Users className="w-5 h-5 text-emerald-700" />
-                  <span>User Accounts & Role Governance</span>
-                </h2>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Manage registered user roles, activate pending profiles, or suspend accounts.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="Search name, email, company..."
-                    className="pl-9 pr-3 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
-                  />
-                </div>
-                <select
-                  value={userRoleFilter}
-                  onChange={(e) => setUserRoleFilter(e.target.value as 'all' | UserRole)}
-                  className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
-                >
-                  <option value="all">All Roles</option>
-                  <option value="buyer">Buyer</option>
-                  <option value="factory">Factory</option>
-                  <option value="supplier">Supplier</option>
-                  <option value="professional">Professional</option>
-                  <option value="admin">Admin</option>
-                </select>
-                <select
-                  value={userStatusFilter}
-                  onChange={(e) => setUserStatusFilter(e.target.value as 'all' | AccountStatus)}
-                  className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="active">Active</option>
-                  <option value="pending">Pending</option>
-                  <option value="suspended">Suspended</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-gray-200 bg-gray-50">
-                    <th className="p-3 font-bold text-gray-700">User & Company</th>
-                    <th className="p-3 font-bold text-gray-700">Role</th>
-                    <th className="p-3 font-bold text-gray-700">Account Status</th>
-                    <th className="p-3 font-bold text-gray-700">Joined</th>
-                    <th className="p-3 font-bold text-gray-700 text-right">Quick Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {filteredUsers.map((user) => {
-                    const isSelf = user.id === currentUser.id;
-                    const isBusy = updatingUserId === user.id;
-                    return (
-                      <tr key={user.id} className="hover:bg-gray-50">
-                        <td className="p-3">
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('requests')}
+                      className="text-xs font-bold text-rmg-800 hover:underline"
+                    >
+                      Open Queue →
+                    </button>
+                  </div>
+                  <div className="divide-y divide-gray-100 text-xs">
+                    {kpis.recentRegistrations.slice(0, 8).map((rec) => (
+                      <div key={`${rec.kind}-${rec.id}`} className="py-2.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <strong className="text-gray-900 font-bold text-sm">{user.fullName}</strong>
-                            {isSelf && (
-                              <span className="text-[10px] bg-rmg-100 text-rmg-800 font-bold px-2 py-0.5 rounded-full">
-                                You
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-gray-500">{user.email}</div>
-                          {user.companyName && (
-                            <div className="text-gray-400 text-[11px]">{user.companyName}</div>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                ROLE_BADGE_STYLES[user.role]
-                              }`}
-                            >
-                              {user.role}
+                            <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 text-[10px] font-bold uppercase">
+                              {rec.kind}
                             </span>
-                            <select
-                              disabled={isSelf || isBusy}
-                              value={user.role}
-                              onChange={(e) =>
-                                handleUserUpdate(user, { role: e.target.value as UserRole })
-                              }
-                              className="px-2 py-1 rounded-lg border border-gray-200 bg-white text-xs disabled:opacity-50"
-                              aria-label={`Change role for ${user.fullName}`}
-                            >
-                              <option value="buyer">buyer</option>
-                              <option value="factory">factory</option>
-                              <option value="supplier">supplier</option>
-                              <option value="professional">professional</option>
-                              <option value="admin">admin</option>
-                            </select>
+                            <strong className="text-gray-900 truncate">{rec.name}</strong>
                           </div>
-                        </td>
-                        <td className="p-3">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold capitalize ${
-                              ACCOUNT_STATUS_STYLES[user.accountStatus]
-                            }`}
-                          >
-                            {user.accountStatus}
-                          </span>
-                        </td>
-                        <td className="p-3 text-gray-500">{formatDate(user.createdAt)}</td>
-                        <td className="p-3 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            {user.accountStatus !== 'active' && (
-                              <button
-                                disabled={isBusy}
-                                onClick={() => handleUserUpdate(user, { accountStatus: 'active' })}
-                                className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold flex items-center gap-1 disabled:opacity-50"
-                              >
-                                <UserCheck className="w-3.5 h-3.5" />
-                                <span>Activate</span>
-                              </button>
-                            )}
-                            {user.accountStatus !== 'suspended' && (
-                              <button
-                                disabled={isSelf || isBusy}
-                                onClick={() => handleUserUpdate(user, { accountStatus: 'suspended' })}
-                                className="px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold flex items-center gap-1 disabled:opacity-40"
-                              >
-                                <Ban className="w-3.5 h-3.5" />
-                                <span>Suspend</span>
-                              </button>
-                            )}
+                          <div className="text-gray-500 text-[11px] truncate">
+                            {rec.location || 'Bangladesh'} • {rec.email || 'No email'}
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {filteredUsers.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="p-8 text-center text-gray-500">
-                        No users match the current filter.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* TAB 5: MARKETPLACE OVERSIGHT */}
-        {activeTab === 'marketplace' && (
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-sm space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900">Marketplace & Content Oversight</h2>
-                <p className="text-xs text-gray-500">
-                  Moderate active buyer RFQs, RMG job postings, and inspect B2B inquiries.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-1.5 bg-surface-muted p-1 rounded-xl text-xs">
-                <button
-                  onClick={() => setMarketplaceSection('rfqs')}
-                  className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 ${
-                    marketplaceSection === 'rfqs'
-                      ? 'bg-white text-gray-900 shadow-sm'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>RFQs ({buyerRequests.length})</span>
-                </button>
-                <button
-                  onClick={() => setMarketplaceSection('jobs')}
-                  className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 ${
-                    marketplaceSection === 'jobs'
-                      ? 'bg-white text-gray-900 shadow-sm'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  <Briefcase className="w-3.5 h-3.5" />
-                  <span>Jobs ({jobs.length})</span>
-                </button>
-                <button
-                  onClick={() => setMarketplaceSection('inquiries')}
-                  className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 ${
-                    marketplaceSection === 'inquiries'
-                      ? 'bg-white text-gray-900 shadow-sm'
-                      : 'text-gray-600 hover:text-gray-900'
-                  }`}
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>Inquiries ({inquiries.length})</span>
-                </button>
-              </div>
-            </div>
-
-            {marketplaceSection === 'rfqs' && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-gray-200 bg-gray-50">
-                      <th className="p-3 font-bold text-gray-700">Buyer & Product</th>
-                      <th className="p-3 font-bold text-gray-700">Volume & Target</th>
-                      <th className="p-3 font-bold text-gray-700">Destination</th>
-                      <th className="p-3 font-bold text-gray-700">Quotes</th>
-                      <th className="p-3 font-bold text-gray-700 text-right">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {buyerRequests.map((rfq) => (
-                      <tr key={rfq.id} className="hover:bg-gray-50">
-                        <td className="p-3">
-                          <strong className="text-gray-900 font-bold block">{rfq.productType}</strong>
-                          <span className="text-gray-500">
-                            {rfq.buyerCompany} ({rfq.buyerName})
-                          </span>
-                        </td>
-                        <td className="p-3">
-                          <div className="font-semibold text-gray-900">
-                            {rfq.quantity.toLocaleString()} {rfq.unit}
-                          </div>
-                          {rfq.targetPrice && (
-                            <span className="text-gray-500">
-                              Target {formatCurrency(rfq.targetPrice, rfq.currency)}
-                            </span>
-                          )}
-                        </td>
-                        <td className="p-3 text-gray-600">
-                          <div>{rfq.destinationMarket}</div>
-                          <div className="text-gray-400">Due {formatDate(rfq.deliveryDate)}</div>
-                        </td>
-                        <td className="p-3 font-semibold text-gray-700">
-                          {rfq.quotationCount || 0} quotes
-                        </td>
-                        <td className="p-3 text-right">
-                          <select
-                            value={rfq.status}
-                            onChange={(e) =>
-                              handleRfqStatusChange(rfq, e.target.value as BuyerRequest['status'])
-                            }
-                            className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold"
-                          >
-                            <option value="open">open</option>
-                            <option value="under_review">under_review</option>
-                            <option value="awarded">awarded</option>
-                            <option value="closed">closed</option>
-                          </select>
-                        </td>
-                      </tr>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="text-[11px] font-bold capitalize text-rmg-800 block">{rec.status}</span>
+                          <span className="text-[10px] text-gray-400">{formatDate(rec.createdAt)}</span>
+                        </div>
+                      </div>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    {kpis.recentRegistrations.length === 0 && (
+                      <div className="p-6 text-center text-gray-500">No recent registrations recorded.</div>
+                    )}
+                  </div>
+                </div>
 
-            {marketplaceSection === 'jobs' && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-gray-200 bg-gray-50">
-                      <th className="p-3 font-bold text-gray-700">Role & Company</th>
-                      <th className="p-3 font-bold text-gray-700">Department & Location</th>
-                      <th className="p-3 font-bold text-gray-700">Applications</th>
-                      <th className="p-3 font-bold text-gray-700">Deadline</th>
-                      <th className="p-3 font-bold text-gray-700 text-right">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {jobs.map((job) => {
-                      const appCount = applications.filter((a) => a.jobId === job.id).length;
-                      return (
-                        <tr key={job.id} className="hover:bg-gray-50">
-                          <td className="p-3">
-                            <strong className="text-gray-900 font-bold block">{job.title}</strong>
-                            <span className="text-gray-500">{job.companyName}</span>
-                          </td>
-                          <td className="p-3 text-gray-600">
-                            <div>{job.department}</div>
-                            <div className="text-gray-400">{job.location}</div>
-                          </td>
-                          <td className="p-3 font-semibold text-gray-700">{appCount}</td>
-                          <td className="p-3 text-gray-500">{formatDate(job.deadline)}</td>
-                          <td className="p-3 text-right">
+                {/* Marketplace Quick Oversight */}
+                <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-base font-bold text-gray-900">Marketplace &amp; Audit Snapshot</h2>
+                      <p className="text-xs text-gray-500">
+                        {kpis.totalRfqs} RFQs • {kpis.totalJobs} Jobs • {kpis.totalInquiries} B2B Inquiries
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-surface-muted p-1 rounded-xl text-xs w-fit">
+                    {(['rfqs', 'jobs', 'inquiries'] as const).map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setMarketplaceSection(sec)}
+                        className={`px-3 py-1.5 rounded-lg font-bold capitalize ${
+                          marketplaceSection === sec ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
+                        }`}
+                      >
+                        {sec}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="divide-y divide-gray-100 text-xs max-h-72 overflow-y-auto">
+                    {marketplaceSection === 'rfqs' &&
+                      buyerRequests.slice(0, 6).map((rfq) => (
+                        <div key={rfq.id} className="py-2.5 flex items-center justify-between gap-2">
+                          <div>
+                            <strong className="text-gray-900 block">{rfq.productType}</strong>
+                            <span className="text-gray-500">
+                              {rfq.buyerCompany} • {rfq.quantity.toLocaleString()} {rfq.unit}
+                            </span>
+                          </div>
+                          {canManageContent ? (
+                            <select
+                              value={rfq.status}
+                              onChange={(e) => handleRfqStatusChange(rfq, e.target.value as BuyerRequest['status'])}
+                              className="px-2 py-1 rounded-lg border border-gray-200 bg-white font-semibold"
+                            >
+                              <option value="open">open</option>
+                              <option value="under_review">under_review</option>
+                              <option value="awarded">awarded</option>
+                              <option value="closed">closed</option>
+                            </select>
+                          ) : (
+                            <span className="text-gray-500 uppercase font-bold">{rfq.status}</span>
+                          )}
+                        </div>
+                      ))}
+                    {marketplaceSection === 'jobs' &&
+                      jobs.slice(0, 6).map((job) => (
+                        <div key={job.id} className="py-2.5 flex items-center justify-between gap-2">
+                          <div>
+                            <strong className="text-gray-900 block">{job.title}</strong>
+                            <span className="text-gray-500">
+                              {job.companyName} • {applications.filter((a) => a.jobId === job.id).length} applicant(s)
+                            </span>
+                          </div>
+                          {canManageContent ? (
                             <select
                               value={job.status}
-                              onChange={(e) =>
-                                handleJobStatusChange(job, e.target.value as Job['status'])
-                              }
-                              className="px-2.5 py-1.5 rounded-lg border border-gray-200 bg-white font-semibold"
+                              onChange={(e) => handleJobStatusChange(job, e.target.value as Job['status'])}
+                              className="px-2 py-1 rounded-lg border border-gray-200 bg-white font-semibold"
                             >
                               <option value="active">active</option>
                               <option value="closed">closed</option>
                               <option value="draft">draft</option>
                             </select>
+                          ) : (
+                            <span className="text-gray-500 uppercase font-bold">{job.status}</span>
+                          )}
+                        </div>
+                      ))}
+                    {marketplaceSection === 'inquiries' &&
+                      inquiries.slice(0, 6).map((inq) => (
+                        <div key={inq.id} className="py-2.5 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <strong className="text-gray-900 block truncate">{inq.subject}</strong>
+                            <span className="text-gray-500 truncate block">
+                              {inq.senderName} → {inq.factoryName || inq.supplierName || inq.recipientId}
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-gray-500 shrink-0">{formatCurrency(0).replace(/0.*/, '')}{inq.status}</span>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 2. FACTORY MANAGEMENT */}
+          {activeSection === 'factories' && (
+            <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-sm space-y-5">
+              <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                    <Building2 className="w-5 h-5 text-emerald-700" />
+                    <span>Factory Management &amp; Verification</span>
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Search, inspect images/certificates/machinery, edit records, approve/reject, suspend, or delete factories.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={factorySearch}
+                      onChange={(e) => {
+                        setFactorySearch(e.target.value);
+                        setFactoryPage(1);
+                      }}
+                      placeholder="Name, email, location, owner..."
+                      className="pl-9 pr-3 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800 w-60"
+                    />
+                  </div>
+                  <select
+                    value={factoryStatusFilter}
+                    onChange={(e) => {
+                      setFactoryStatusFilter(e.target.value as 'all' | VerificationStatus);
+                      setFactoryPage(1);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="pending">Pending</option>
+                    <option value="under_review">Under Review</option>
+                    <option value="submitted">Submitted</option>
+                    <option value="needs_correction">Changes Requested</option>
+                    <option value="verified">Approved / Verified</option>
+                    <option value="rejected">Rejected</option>
+                    <option value="suspended">Suspended</option>
+                    <option value="draft">Draft</option>
+                  </select>
+                  <select
+                    value={factorySort}
+                    onChange={(e) => setFactorySort(e.target.value as any)}
+                    className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
+                  >
+                    <option value="newest">Sort: Newest</option>
+                    <option value="name">Sort: Name</option>
+                    <option value="score">Sort: Audit Score</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-gray-200 bg-gray-50">
+                      <th className="p-3 font-bold text-gray-700">Factory &amp; Location</th>
+                      <th className="p-3 font-bold text-gray-700">Compliance</th>
+                      <th className="p-3 font-bold text-gray-700">Status</th>
+                      <th className="p-3 font-bold text-gray-700 text-right">Governance Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {pagedFactories.map((fac) => (
+                      <tr key={fac.id} className="hover:bg-gray-50">
+                        <td className="p-3">
+                          <div className="flex items-center gap-1.5">
+                            <strong className="text-gray-900 font-bold text-sm">{fac.name}</strong>
+                            <Link to={`/factories/${fac.slug}`} className="text-rmg-700 hover:text-rmg-900" title="Open profile">
+                              <ExternalLink className="w-3.5 h-3.5" />
+                            </Link>
+                          </div>
+                          <div className="text-gray-500">
+                            {fac.district} • {fac.totalWorkers.toLocaleString()} workers • {fac.contactEmail}
+                          </div>
+                          {fac.internalNotes && (
+                            <div className="text-[11px] text-amber-800 mt-0.5">Note: {fac.internalNotes}</div>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <ComplianceScoreBadge score={fac.complianceScore} />
+                          <div className="text-[11px] text-gray-500 mt-1">
+                            {fac.certifications.length} cert(s) • {fac.machinery.length} machine lines
+                          </div>
+                        </td>
+                        <td className="p-3">
+                          <VerificationBadge status={fac.verificationStatus} size="sm" />
+                        </td>
+                        <td className="p-3 text-right">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setReviewFactoryId(fac.id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-rmg-900 hover:bg-rmg-800 text-white font-bold"
+                            >
+                              Inspect
+                            </button>
+                            {canEditFactories && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditFactoryTarget(fac);
+                                  setEditFactoryForm({
+                                    name: fac.name,
+                                    district: fac.district,
+                                    address: fac.address,
+                                    contactEmail: fac.contactEmail,
+                                    contactPhone: fac.contactPhone,
+                                    totalWorkers: fac.totalWorkers,
+                                    internalNotes: fac.internalNotes || '',
+                                  });
+                                }}
+                                className="px-2 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-100 font-bold"
+                                title="Edit Factory"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canApproveFactories && fac.verificationStatus !== 'verified' && (
+                              <button
+                                type="button"
+                                onClick={() => openVerificationModal({ kind: 'factory', item: fac }, 'verified')}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
+                              >
+                                Approve
+                              </button>
+                            )}
+                            {canRejectFactories && fac.verificationStatus !== 'rejected' && (
+                              <button
+                                type="button"
+                                onClick={() => openVerificationModal({ kind: 'factory', item: fac }, 'rejected')}
+                                className="px-2 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 font-bold"
+                                title="Reject"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canRejectFactories && (
+                              fac.verificationStatus !== 'suspended' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openVerificationModal({ kind: 'factory', item: fac }, 'suspended')}
+                                  className="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 font-bold"
+                                  title="Suspend Factory"
+                                >
+                                  <PauseCircle className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openVerificationModal({ kind: 'factory', item: fac }, 'verified')}
+                                  className="px-2 py-1.5 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 font-bold"
+                                  title="Reactivate Factory"
+                                >
+                                  <PlayCircle className="w-3.5 h-3.5" />
+                                </button>
+                              )
+                            )}
+                            {canDeleteFactories && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmDelete({ kind: 'factory', id: fac.id, label: fac.name })
+                                }
+                                className="px-2 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold"
+                                title="Delete Factory"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {pagedFactories.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="p-8 text-center text-gray-500">
+                          No factories match the current filter.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {filteredFactories.length > pageSize && (
+                <div className="flex items-center justify-between text-xs text-gray-500 pt-2">
+                  <span>
+                    Page {factoryPage} of {Math.ceil(filteredFactories.length / pageSize)}
+                  </span>
+                  <div className="flex gap-1.5">
+                    <button
+                      disabled={factoryPage <= 1}
+                      onClick={() => setFactoryPage((p) => p - 1)}
+                      className="px-3 py-1 rounded-lg border border-gray-200 disabled:opacity-40"
+                    >
+                      Prev
+                    </button>
+                    <button
+                      disabled={factoryPage >= Math.ceil(filteredFactories.length / pageSize)}
+                      onClick={() => setFactoryPage((p) => p + 1)}
+                      className="px-3 py-1 rounded-lg border border-gray-200 disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 3. SUPPLIER MANAGEMENT */}
+          {activeSection === 'suppliers' && (
+            <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-sm space-y-5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                    <Layers className="w-5 h-5 text-emerald-700" />
+                    <span>Supplier &amp; Mill Management</span>
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Review supplier registrations, edit records, approve/reject, suspend, or delete suppliers.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={supplierSearch}
+                      onChange={(e) => {
+                        setSupplierSearch(e.target.value);
+                        setSupplierPage(1);
+                      }}
+                      placeholder="Search supplier, category, email..."
+                      className="pl-9 pr-3 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
+                    />
+                  </div>
+                  <select
+                    value={supplierStatusFilter}
+                    onChange={(e) => {
+                      setSupplierStatusFilter(e.target.value as 'all' | VerificationStatus);
+                      setSupplierPage(1);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="pending">Pending</option>
+                    <option value="under_review">Under Review</option>
+                    <option value="verified">Verified</option>
+                    <option value="needs_correction">Needs Correction</option>
+                    <option value="rejected">Rejected</option>
+                    <option value="suspended">Suspended</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-gray-200 bg-gray-50">
+                      <th className="p-3 font-bold text-gray-700">Supplier Company</th>
+                      <th className="p-3 font-bold text-gray-700">Category &amp; Catalog</th>
+                      <th className="p-3 font-bold text-gray-700">Contact</th>
+                      <th className="p-3 font-bold text-gray-700">Status</th>
+                      <th className="p-3 font-bold text-gray-700 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {pagedSuppliers.map((sup) => (
+                      <tr key={sup.id} className="hover:bg-gray-50">
+                        <td className="p-3">
+                          <strong className="text-gray-900 font-bold text-sm block">{sup.companyName}</strong>
+                          <span className="text-gray-500">{sup.district}, Bangladesh</span>
+                          {sup.internalNotes && (
+                            <div className="text-[11px] text-amber-800 mt-0.5">Note: {sup.internalNotes}</div>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <div className="font-semibold text-gray-800">{sup.category}</div>
+                          <span className="text-gray-500">{sup.products.length} catalog items</span>
+                        </td>
+                        <td className="p-3 text-gray-600">
+                          <div>{sup.contactEmail}</div>
+                          <div className="text-gray-400">{sup.contactPhone}</div>
+                        </td>
+                        <td className="p-3">
+                          <VerificationBadge status={sup.verificationStatus} size="sm" />
+                        </td>
+                        <td className="p-3 text-right">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {(() => {
+                              const matchedReg = supplierRegistrations.find(
+                                (r) =>
+                                  r.linkedSupplierId === sup.id ||
+                                  r.companyInfo.companyName.toLowerCase() === sup.companyName.toLowerCase()
+                              );
+                              if (!matchedReg) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setReviewSupplierRegId(matchedReg.id)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rmg-900 hover:bg-rmg-800 text-white font-bold"
+                                >
+                                  Review Certs
+                                </button>
+                              );
+                            })()}
+                            {canEditSuppliers && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditSupplierTarget(sup);
+                                  setEditSupplierForm({
+                                    companyName: sup.companyName,
+                                    category: sup.category,
+                                    district: sup.district,
+                                    contactEmail: sup.contactEmail,
+                                    contactPhone: sup.contactPhone,
+                                    internalNotes: sup.internalNotes || '',
+                                  });
+                                }}
+                                className="px-2 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-100 font-bold"
+                                title="Edit Supplier"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canApproveSuppliers && sup.verificationStatus !== 'verified' && (
+                              <button
+                                type="button"
+                                onClick={() => openVerificationModal({ kind: 'supplier', item: sup }, 'verified')}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
+                              >
+                                Approve
+                              </button>
+                            )}
+                            {canApproveSuppliers && sup.verificationStatus !== 'rejected' && (
+                              <button
+                                type="button"
+                                onClick={() => openVerificationModal({ kind: 'supplier', item: sup }, 'rejected')}
+                                className="px-2 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 font-bold"
+                                title="Reject Supplier"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canApproveSuppliers && (
+                              sup.verificationStatus !== 'suspended' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openVerificationModal({ kind: 'supplier', item: sup }, 'suspended')}
+                                  className="px-2 py-1.5 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 font-bold"
+                                  title="Suspend Supplier"
+                                >
+                                  <PauseCircle className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openVerificationModal({ kind: 'supplier', item: sup }, 'verified')}
+                                  className="px-2 py-1.5 rounded-lg border border-emerald-200 text-emerald-700 hover:bg-emerald-50 font-bold"
+                                  title="Activate Supplier"
+                                >
+                                  <PlayCircle className="w-3.5 h-3.5" />
+                                </button>
+                              )
+                            )}
+                            {canDeleteSuppliers && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmDelete({ kind: 'supplier', id: sup.id, label: sup.companyName })
+                                }
+                                className="px-2 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold"
+                                title="Delete Supplier"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {pagedSuppliers.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="p-8 text-center text-gray-500">
+                          No suppliers match the current filter.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* 4. BUYER MANAGEMENT */}
+          {activeSection === 'buyers' && (
+            <BuyersPanel
+              currentUser={currentUser}
+              buyers={buyers}
+              onRefresh={refreshAdminWorkspace}
+              onBanner={showBanner}
+            />
+          )}
+
+          {/* 5. USER MANAGEMENT */}
+          {activeSection === 'users' && (
+            <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-sm space-y-5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+                    <Users className="w-5 h-5 text-emerald-700" />
+                    <span>Centralized User Management</span>
+                  </h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Inspect account activity, suspend/reactivate users, or safely delete non-owner accounts. Passwords and tokens are never exposed.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={userSearch}
+                      onChange={(e) => {
+                        setUserSearch(e.target.value);
+                        setUserPage(1);
+                      }}
+                      placeholder="Search name, email, role..."
+                      className="pl-9 pr-3 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
+                    />
+                  </div>
+                  <select
+                    value={userRoleFilter}
+                    onChange={(e) => {
+                      setUserRoleFilter(e.target.value as 'all' | UserRole);
+                      setUserPage(1);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
+                  >
+                    <option value="all">All Roles</option>
+                    <option value="super_admin">Super Admin</option>
+                    <option value="admin">Admin</option>
+                    <option value="moderator">Moderator</option>
+                    <option value="buyer">Buyer</option>
+                    <option value="factory">Factory</option>
+                    <option value="supplier">Supplier</option>
+                    <option value="professional">Professional</option>
+                  </select>
+                  <select
+                    value={userStatusFilter}
+                    onChange={(e) => {
+                      setUserStatusFilter(e.target.value as 'all' | AccountStatus);
+                      setUserPage(1);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="active">Active</option>
+                    <option value="pending">Pending</option>
+                    <option value="suspended">Suspended</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-gray-200 bg-gray-50">
+                      <th className="p-3 font-bold text-gray-700">User &amp; Company</th>
+                      <th className="p-3 font-bold text-gray-700">Role</th>
+                      <th className="p-3 font-bold text-gray-700">Status</th>
+                      <th className="p-3 font-bold text-gray-700">Joined / Last Login</th>
+                      <th className="p-3 font-bold text-gray-700 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {pagedUsers.map((user) => {
+                      const isSelf = user.id === currentUser.id;
+                      const isOwnerRow = user.role === 'super_admin' || user.isOwner;
+                      const isStaffTarget = isStaffRole(user.role);
+                      const isBusy = updatingUserId === user.id;
+                      const canMutateTarget = !isOwnerRow && (!isStaffTarget || canManageAdmins);
+
+                      return (
+                        <tr key={user.id} className="hover:bg-gray-50">
+                          <td className="p-3">
+                            <div className="flex items-center gap-2">
+                              <strong className="text-gray-900 font-bold text-sm">{user.fullName}</strong>
+                              {isOwnerRow && (
+                                <span className="inline-flex items-center gap-1 text-[10px] bg-rmg-900 text-lime-accent font-black px-2 py-0.5 rounded-full">
+                                  <Crown className="w-3 h-3" /> Owner
+                                </span>
+                              )}
+                              {isSelf && (
+                                <span className="text-[10px] bg-rmg-100 text-rmg-800 font-bold px-2 py-0.5 rounded-full">
+                                  You
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-gray-500">{user.email}</div>
+                            {user.companyName && (
+                              <div className="text-gray-400 text-[11px]">{user.companyName}</div>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                  ROLE_BADGE_STYLES[user.role]
+                                }`}
+                              >
+                                {user.role.replace('_', ' ')}
+                              </span>
+                              {canManageAdmins && !isOwnerRow && (
+                                <select
+                                  disabled={isSelf || isBusy}
+                                  value={user.role}
+                                  onChange={(e) => handleUserUpdate(user, { role: e.target.value as UserRole })}
+                                  className="px-2 py-1 rounded-lg border border-gray-200 bg-white text-xs disabled:opacity-50"
+                                  aria-label={`Change role for ${user.fullName}`}
+                                >
+                                  <option value="buyer">buyer</option>
+                                  <option value="factory">factory</option>
+                                  <option value="supplier">supplier</option>
+                                  <option value="professional">professional</option>
+                                  <option value="moderator">moderator</option>
+                                  <option value="admin">admin</option>
+                                </select>
+                              )}
+                            </div>
+                          </td>
+                          <td className="p-3">
+                            <span
+                              className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold capitalize ${
+                                ACCOUNT_STATUS_STYLES[user.accountStatus]
+                              }`}
+                            >
+                              {user.accountStatus}
+                            </span>
+                          </td>
+                          <td className="p-3 text-gray-500">
+                            <div>{formatDate(user.createdAt)}</div>
+                            {user.lastLoginAt && (
+                              <div className="text-[10px] text-gray-400">Login: {formatDate(user.lastLoginAt)}</div>
+                            )}
+                          </td>
+                          <td className="p-3 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInspectUser(user);
+                                  setEditUserNotes(user.internalNotes || '');
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-100 font-bold inline-flex items-center gap-1"
+                              >
+                                <Eye className="w-3.5 h-3.5" /> Details
+                              </button>
+                              {canSuspendUsers && canMutateTarget && user.accountStatus !== 'active' && (
+                                <button
+                                  disabled={isBusy}
+                                  onClick={() => handleUserUpdate(user, { accountStatus: 'active' })}
+                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                                >
+                                  <UserCheck className="w-3.5 h-3.5" /> Activate
+                                </button>
+                              )}
+                              {canSuspendUsers && canMutateTarget && user.accountStatus !== 'suspended' && (
+                                <button
+                                  disabled={isSelf || isBusy}
+                                  onClick={() => handleUserUpdate(user, { accountStatus: 'suspended' })}
+                                  className="px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold inline-flex items-center gap-1 disabled:opacity-40"
+                                >
+                                  <Ban className="w-3.5 h-3.5" /> Suspend
+                                </button>
+                              )}
+                              {canDeleteUsers && canMutateTarget && !isSelf && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmDelete({ kind: 'user', id: user.id, label: user.email })
+                                  }
+                                  className="px-2 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold"
+                                  title="Delete user account"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
                     })}
+                    {pagedUsers.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="p-8 text-center text-gray-500">
+                          No users match the current filter.
+                        </td>
+                      </tr>
+                    )}
                   </tbody>
                 </table>
               </div>
-            )}
 
-            {marketplaceSection === 'inquiries' && (
+              {filteredUsers.length > pageSize && (
+                <div className="flex items-center justify-between text-xs text-gray-500 pt-2">
+                  <span>
+                    Page {userPage} of {Math.ceil(filteredUsers.length / pageSize)}
+                  </span>
+                  <div className="flex gap-1.5">
+                    <button
+                      disabled={userPage <= 1}
+                      onClick={() => setUserPage((p) => p - 1)}
+                      className="px-3 py-1 rounded-lg border border-gray-200 disabled:opacity-40"
+                    >
+                      Prev
+                    </button>
+                    <button
+                      disabled={userPage >= Math.ceil(filteredUsers.length / pageSize)}
+                      onClick={() => setUserPage((p) => p + 1)}
+                      className="px-3 py-1 rounded-lg border border-gray-200 disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 6. REGISTRATION REQUESTS */}
+          {activeSection === 'requests' && (
+            <RegistrationRequestsPanel
+              currentUser={currentUser}
+              factories={factories}
+              suppliers={suppliers}
+              buyers={buyers}
+              onApproveFactory={(fac) => openVerificationModal({ kind: 'factory', item: fac }, 'verified')}
+              onRejectFactory={(fac) => openVerificationModal({ kind: 'factory', item: fac }, 'rejected')}
+              onReviewFactoryDocs={(facId) => setReviewFactoryId(facId)}
+              onApproveSupplier={(sup) => openVerificationModal({ kind: 'supplier', item: sup }, 'verified')}
+              onRejectSupplier={(sup) => openVerificationModal({ kind: 'supplier', item: sup }, 'rejected')}
+              onRefresh={refreshAdminWorkspace}
+              onBanner={showBanner}
+            />
+          )}
+
+          {/* 7. VERIFICATION & CERTIFICATES */}
+          {activeSection === 'verification' && (
+            <VerificationDeskPanel
+              currentUser={currentUser}
+              documents={allDocuments}
+              onRefresh={refreshAdminWorkspace}
+              onBanner={showBanner}
+            />
+          )}
+
+          {/* 8. ADMIN MANAGEMENT (SUPER ADMIN ONLY) */}
+          {activeSection === 'admins' && (
+            <AdminManagementPanel
+              currentUser={currentUser}
+              staffList={staffList}
+              onRefresh={refreshAdminWorkspace}
+              onBanner={showBanner}
+            />
+          )}
+
+          {/* 9. ROLES & PERMISSIONS */}
+          {activeSection === 'permissions' && <RolesPermissionsPanel currentUser={currentUser} />}
+
+          {/* 10. REPORTS & ANALYTICS */}
+          {activeSection === 'reports' && (
+            <ReportsAnalyticsPanel
+              currentUser={currentUser}
+              reports={reportsData}
+              onBanner={showBanner}
+            />
+          )}
+
+          {/* 11. ACTIVITY LOGS */}
+          {activeSection === 'audit' && (
+            <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-sm space-y-5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-gray-900">Immutable Admin &amp; Governance Activity Log</h2>
+                  <p className="text-xs text-gray-500">
+                    Protected append-only audit trail recording admin ID, actor email, previous/updated values, and outcome.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={auditSearch}
+                      onChange={(e) => {
+                        setAuditSearch(e.target.value);
+                        setAuditPage(1);
+                      }}
+                      placeholder="Search actor, action, details..."
+                      className="pl-9 pr-3 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
+                    />
+                  </div>
+                  <select
+                    value={auditEntityFilter}
+                    onChange={(e) => {
+                      setAuditEntityFilter(e.target.value);
+                      setAuditPage(1);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
+                  >
+                    <option value="all">All Entities</option>
+                    <option value="factory">Factory</option>
+                    <option value="supplier">Supplier</option>
+                    <option value="buyer">Buyer</option>
+                    <option value="user">User</option>
+                    <option value="admin">Admin</option>
+                    <option value="certification">Certification</option>
+                    <option value="document">Document</option>
+                    <option value="settings">Settings</option>
+                    <option value="security">Security</option>
+                    <option value="registration">Registration</option>
+                  </select>
+                  {canExportReports && (
+                    <button
+                      type="button"
+                      onClick={() => ApiClient.downloadAdminCsv('audit_logs')}
+                      className="px-3 py-2 rounded-xl bg-rmg-900 text-white font-bold inline-flex items-center gap-1"
+                    >
+                      <Download className="w-3.5 h-3.5 text-lime-accent" /> Export CSV
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="divide-y divide-gray-100 text-xs">
-                {inquiries.map((inq) => (
-                  <div key={inq.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <div className="font-bold text-gray-900">{inq.subject}</div>
-                      <div className="text-gray-500">
-                        From: {inq.senderName} ({inq.senderCompany || inq.senderEmail}) →{' '}
-                        {inq.factoryName || inq.supplierName || inq.recipientId}
+                {pagedAuditLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="py-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-gray-900">{log.action}</span>
+                        <span className="text-[10px] bg-gray-100 text-gray-700 px-2 py-0.5 rounded uppercase font-semibold">
+                          {log.entityType}
+                        </span>
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded font-bold uppercase ${
+                            log.actionResult === 'denied' || log.actionResult === 'failed'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-emerald-50 text-emerald-800'
+                          }`}
+                        >
+                          {log.actionResult || 'success'}
+                        </span>
                       </div>
-                      <p className="text-gray-600 mt-1 line-clamp-2">{inq.message}</p>
+                      <p className="text-gray-600">{log.details}</p>
+                      {(log.previousValue || log.updatedValue) && (
+                        <div className="text-[11px] text-gray-500 font-mono truncate max-w-2xl">
+                          {log.previousValue ? `Prev: ${log.previousValue}` : ''}{' '}
+                          {log.updatedValue ? `→ Next: ${log.updatedValue}` : ''}
+                        </div>
+                      )}
                     </div>
-                    <div className="text-right shrink-0 space-y-1">
-                      <span className="inline-block px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700 font-semibold capitalize">
-                        {inq.status.replace('_', ' ')}
-                      </span>
-                      <div className="text-[11px] text-gray-400">{formatDate(inq.createdAt)}</div>
+
+                    <div className="text-right shrink-0 text-gray-400 text-[11px]">
+                      <div className="font-semibold text-gray-700">
+                        {log.actorName} {log.actorRole ? `(${log.actorRole})` : ''}
+                      </div>
+                      <div>{log.actorEmail || log.actorId}</div>
+                      <div>{formatDate(log.createdAt)}</div>
                     </div>
                   </div>
                 ))}
-                {inquiries.length === 0 && (
-                  <div className="p-8 text-center text-gray-500">No inquiries recorded.</div>
+                {pagedAuditLogs.length === 0 && (
+                  <div className="p-8 text-center text-gray-500">No matching audit logs found.</div>
                 )}
               </div>
-            )}
-          </div>
-        )}
 
-        {/* TAB 6: AUDIT LOGS */}
-        {activeTab === 'audit' && (
-          <div className="bg-white rounded-2xl border border-gray-200 p-6 sm:p-8 shadow-sm space-y-5">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-bold text-gray-900">Platform Security & Audit Logs</h2>
-                <p className="text-xs text-gray-500">
-                  Immutable record of administrative verifications, user updates, and marketplace actions.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={auditSearch}
-                    onChange={(e) => setAuditSearch(e.target.value)}
-                    placeholder="Search logs..."
-                    className="pl-9 pr-3 py-2 rounded-xl border border-gray-200 focus:ring-2 focus:ring-rmg-800"
-                  />
-                </div>
-                <select
-                  value={auditEntityFilter}
-                  onChange={(e) => setAuditEntityFilter(e.target.value)}
-                  className="px-3 py-2 rounded-xl border border-gray-200 bg-white font-semibold"
-                >
-                  <option value="all">All Entities</option>
-                  <option value="factory">Factory</option>
-                  <option value="certification">Certification</option>
-                  <option value="document">Document</option>
-                  <option value="supplier">Supplier</option>
-                  <option value="user">User</option>
-                  <option value="rfq">RFQ</option>
-                  <option value="job">Job</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="divide-y divide-gray-100 text-xs">
-              {filteredAuditLogs.map((log) => (
-                <div
-                  key={log.id}
-                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-gray-900">{log.action}</span>
-                      <span className="text-[10px] bg-gray-100 text-gray-700 px-2 py-0.5 rounded uppercase font-semibold">
-                        {log.entityType}
-                      </span>
-                    </div>
-                    <p className="text-gray-600 mt-0.5">{log.details}</p>
-                  </div>
-
-                  <div className="text-right shrink-0 text-gray-400 text-[11px]">
-                    <div>By: {log.actorName}</div>
-                    <div>{formatDate(log.createdAt)}</div>
+              {filteredAuditLogs.length > 12 && (
+                <div className="flex items-center justify-between text-xs text-gray-500 pt-2">
+                  <span>
+                    Page {auditPage} of {Math.ceil(filteredAuditLogs.length / 12)}
+                  </span>
+                  <div className="flex gap-1.5">
+                    <button
+                      disabled={auditPage <= 1}
+                      onClick={() => setAuditPage((p) => p - 1)}
+                      className="px-3 py-1 rounded-lg border border-gray-200 disabled:opacity-40"
+                    >
+                      Prev
+                    </button>
+                    <button
+                      disabled={auditPage >= Math.ceil(filteredAuditLogs.length / 12)}
+                      onClick={() => setAuditPage((p) => p + 1)}
+                      className="px-3 py-1 rounded-lg border border-gray-200 disabled:opacity-40"
+                    >
+                      Next
+                    </button>
                   </div>
                 </div>
-              ))}
-              {filteredAuditLogs.length === 0 && (
-                <div className="p-8 text-center text-gray-500">No matching audit logs found.</div>
               )}
             </div>
-          </div>
-        )}
+          )}
+
+          {/* 12. WEBSITE SETTINGS */}
+          {activeSection === 'settings' && (
+            <WebsiteSettingsPanel
+              currentUser={currentUser}
+              settings={siteSettings}
+              onSave={async (updates) => {
+                try {
+                  const res = await ApiClient.updateSiteSettings(updates);
+                  setSiteSettings(res.settings);
+                  await refreshAdminWorkspace();
+                  showBanner('success', 'Website settings updated and logged.');
+                } catch (err: any) {
+                  showBanner('error', err.message || 'Could not update website settings.');
+                }
+              }}
+              onResetSeed={() =>
+                setConfirmDelete({ kind: 'reset', id: 'seed', label: 'Default LinkRMG Dataset' })
+              }
+            />
+          )}
+
+          {/* 13. SECURITY SETTINGS */}
+          {activeSection === 'security' && (
+            <SecuritySettingsPanel
+              currentUser={currentUser}
+              settings={siteSettings}
+              sessions={staffSessions}
+              onRefresh={refreshAdminWorkspace}
+              onRefreshSession={refreshSession}
+              onBanner={showBanner}
+            />
+          )}
+        </div>
       </div>
 
-      {/* Detailed Factory Document & Certification Review Modal */}
+      {/* Detailed Factory Review Modal */}
       <FactoryReviewModal
         factory={reviewFactory}
         onClose={() => setReviewFactoryId(null)}
         onVerifyFactory={(factoryId, status, remarks) => {
           updateFactoryVerification(factoryId, status, remarks);
           showBanner('success', `Factory status updated to ${status.replace('_', ' ')}.`);
+          setTimeout(() => refreshAdminWorkspace(), 350);
         }}
         onVerifyCertification={async (factoryId, certId, status, remarks) => {
           await verifyCertification(factoryId, certId, status, remarks);
+          await refreshAdminWorkspace();
           showBanner('success', `Certification marked as ${status.replace('_', ' ')}.`);
         }}
         onVerifyDocument={async (factoryId, docId, status, remarks) => {
           await verifyFactoryDocument(factoryId, docId, status, remarks);
+          await refreshAdminWorkspace();
           showBanner('success', `Document marked as ${status.replace('_', ' ')}.`);
         }}
       />
 
-      {/* Shared Verification Action Modal */}
+      {/* Verification Action Modal */}
       <Modal
         isOpen={!!verificationTarget}
         onClose={() => setVerificationTarget(null)}
@@ -1400,7 +1863,7 @@ export const AdminPage: React.FC = () => {
         <form onSubmit={handleConfirmVerification} className="space-y-4 text-xs">
           <div>
             <label className="block font-bold text-gray-700 uppercase tracking-wider mb-1">
-              Audit Notes & Reason for Decision
+              Audit Notes &amp; Reason for Decision
             </label>
             <textarea
               required
@@ -1428,6 +1891,235 @@ export const AdminPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      {/* Edit Factory Modal */}
+      <Modal
+        isOpen={!!editFactoryTarget}
+        onClose={() => setEditFactoryTarget(null)}
+        title={editFactoryTarget ? `Edit Factory: ${editFactoryTarget.name}` : ''}
+        maxWidth="lg"
+      >
+        <form onSubmit={handleSaveFactoryEdit} className="space-y-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Factory Name</label>
+              <input
+                type="text"
+                required
+                value={editFactoryForm.name}
+                onChange={(e) => setEditFactoryForm((f) => ({ ...f, name: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-gray-200"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">District</label>
+              <input
+                type="text"
+                required
+                value={editFactoryForm.district}
+                onChange={(e) => setEditFactoryForm((f) => ({ ...f, district: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-gray-200"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Contact Email</label>
+              <input
+                type="email"
+                value={editFactoryForm.contactEmail}
+                onChange={(e) => setEditFactoryForm((f) => ({ ...f, contactEmail: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-gray-200"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Total Workers</label>
+              <input
+                type="number"
+                min={1}
+                value={editFactoryForm.totalWorkers}
+                onChange={(e) => setEditFactoryForm((f) => ({ ...f, totalWorkers: Number(e.target.value) }))}
+                className="w-full px-3 py-2 rounded-xl border border-gray-200"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block font-bold text-gray-700 mb-1">Address</label>
+              <input
+                type="text"
+                value={editFactoryForm.address}
+                onChange={(e) => setEditFactoryForm((f) => ({ ...f, address: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-gray-200"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block font-bold text-gray-700 mb-1">Internal Administrative Notes</label>
+              <textarea
+                rows={3}
+                value={editFactoryForm.internalNotes}
+                onChange={(e) => setEditFactoryForm((f) => ({ ...f, internalNotes: e.target.value }))}
+                className="w-full p-2.5 rounded-xl border border-gray-200"
+                placeholder="Private admin/moderator notes..."
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <button type="button" onClick={() => setEditFactoryTarget(null)} className="px-4 py-2 rounded-xl border border-gray-200 font-semibold">
+              Cancel
+            </button>
+            <button type="submit" disabled={actionBusy} className="px-4 py-2 rounded-xl bg-rmg-900 text-white font-bold">
+              {actionBusy ? 'Saving...' : 'Save Factory Record'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit Supplier Modal */}
+      <Modal
+        isOpen={!!editSupplierTarget}
+        onClose={() => setEditSupplierTarget(null)}
+        title={editSupplierTarget ? `Edit Supplier: ${editSupplierTarget.companyName}` : ''}
+        maxWidth="lg"
+      >
+        <form onSubmit={handleSaveSupplierEdit} className="space-y-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Company Name</label>
+              <input
+                type="text"
+                required
+                value={editSupplierForm.companyName}
+                onChange={(e) => setEditSupplierForm((f) => ({ ...f, companyName: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-gray-200"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">District</label>
+              <input
+                type="text"
+                value={editSupplierForm.district}
+                onChange={(e) => setEditSupplierForm((f) => ({ ...f, district: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-gray-200"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Contact Email</label>
+              <input
+                type="email"
+                value={editSupplierForm.contactEmail}
+                onChange={(e) => setEditSupplierForm((f) => ({ ...f, contactEmail: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-gray-200"
+              />
+            </div>
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Contact Phone</label>
+              <input
+                type="text"
+                value={editSupplierForm.contactPhone}
+                onChange={(e) => setEditSupplierForm((f) => ({ ...f, contactPhone: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-gray-200"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block font-bold text-gray-700 mb-1">Internal Administrative Notes</label>
+              <textarea
+                rows={3}
+                value={editSupplierForm.internalNotes}
+                onChange={(e) => setEditSupplierForm((f) => ({ ...f, internalNotes: e.target.value }))}
+                className="w-full p-2.5 rounded-xl border border-gray-200"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <button type="button" onClick={() => setEditSupplierTarget(null)} className="px-4 py-2 rounded-xl border border-gray-200 font-semibold">
+              Cancel
+            </button>
+            <button type="submit" disabled={actionBusy} className="px-4 py-2 rounded-xl bg-rmg-900 text-white font-bold">
+              {actionBusy ? 'Saving...' : 'Save Supplier Record'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* User Account Details Modal */}
+      <Modal
+        isOpen={!!inspectUser}
+        onClose={() => setInspectUser(null)}
+        title={inspectUser ? `Account Details: ${inspectUser.fullName}` : ''}
+        description={inspectUser?.email}
+        maxWidth="lg"
+      >
+        {inspectUser && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-surface-muted border border-gray-200">
+              <div><span className="text-gray-400 block">Role</span><strong className="uppercase">{inspectUser.role}</strong></div>
+              <div><span className="text-gray-400 block">Status</span><strong className="capitalize">{inspectUser.accountStatus}</strong></div>
+              <div><span className="text-gray-400 block">Company</span><strong>{inspectUser.companyName || '—'}</strong></div>
+              <div><span className="text-gray-400 block">Registered</span><strong>{formatDate(inspectUser.createdAt)}</strong></div>
+              <div><span className="text-gray-400 block">Last Login</span><strong>{inspectUser.lastLoginAt ? formatDate(inspectUser.lastLoginAt) : 'Not recorded'}</strong></div>
+              <div><span className="text-gray-400 block">Country</span><strong>{inspectUser.country || 'Bangladesh'}</strong></div>
+            </div>
+            <div>
+              <label className="block font-bold text-gray-700 mb-1">Internal Staff Notes</label>
+              <textarea
+                rows={3}
+                disabled={!canEditUsers || (inspectUser.isOwner && currentUser.id !== inspectUser.id)}
+                value={editUserNotes}
+                onChange={(e) => setEditUserNotes(e.target.value)}
+                className="w-full p-2.5 rounded-xl border border-gray-200"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+              <button type="button" onClick={() => setInspectUser(null)} className="px-4 py-2 rounded-xl border border-gray-200 font-semibold">
+                Close
+              </button>
+              {canEditUsers && !(inspectUser.isOwner && currentUser.id !== inspectUser.id) && (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={handleSaveUserNotes}
+                  className="px-4 py-2 rounded-xl bg-rmg-900 text-white font-bold"
+                >
+                  Save Notes
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Destructive Action Confirmation Dialog */}
+      <Modal
+        isOpen={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title="Confirm Destructive Action"
+        maxWidth="md"
+      >
+        {confirmDelete && (
+          <div className="space-y-4 text-xs">
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900">
+              {confirmDelete.kind === 'reset'
+                ? 'Resetting the database restores default sample factories, suppliers, RFQs, and audit logs while preserving configured Super Admin/Admin credentials.'
+                : `Are you sure you want to permanently delete ${confirmDelete.kind} "${confirmDelete.label}"? This action is recorded in the audit log and cannot be undone.`}
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(null)}
+                className="px-4 py-2 rounded-xl border border-gray-200 font-semibold text-gray-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleConfirmDestructive}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold"
+              >
+                {actionBusy ? 'Processing...' : 'Confirm & Proceed'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* Supplier Registration & Certificate Verification Modal */}
       <SupplierRegistrationReviewModal
         registration={reviewSupplierReg}
@@ -1442,8 +2134,8 @@ export const AdminPage: React.FC = () => {
               updated.adminStatus === 'Verified'
                 ? 'verified'
                 : updated.adminStatus === 'Rejected'
-                ? 'rejected'
-                : 'pending';
+                  ? 'rejected'
+                  : 'pending';
             updateSupplierVerification(
               updated.linkedSupplierId,
               mappedStatus,

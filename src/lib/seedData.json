@@ -4,7 +4,8 @@
       "id": "user-admin-roky",
       "email": "rokyislam2001@gmail.com",
       "fullName": "Roky Islam",
-      "role": "admin",
+      "role": "super_admin",
+      "isOwner": true,
       "companyName": "LinkRMG Platform Administration",
       "accountStatus": "active",
       "createdAt": "2026-01-01T08:00:00Z"
@@ -14,6 +15,7 @@
       "email": "mtiash6@gmail.com",
       "fullName": "M. Tiash",
       "role": "admin",
+      "isOwner": false,
       "companyName": "LinkRMG Platform Administration",
       "accountStatus": "active",
       "createdAt": "2026-01-01T08:05:00Z"
