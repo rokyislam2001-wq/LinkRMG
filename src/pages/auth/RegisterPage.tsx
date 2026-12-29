@@ -90,7 +90,7 @@ export const RegisterPage: React.FC = () => {
 
     if (role === 'factory') navigate('/factories/register');
     else if (role === 'buyer') navigate('/dashboard/buyer');
-    else if (role === 'supplier') navigate('/dashboard/supplier');
+    else if (role === 'supplier') navigate('/suppliers/register');
     else navigate('/jobs');
   };
 
@@ -120,28 +120,52 @@ export const RegisterPage: React.FC = () => {
             </div>
           )}
 
-          {/* Factory Registration Redirect Banner */}
-          <Link
-            to="/factories/register"
-            className="p-4 rounded-2xl border-2 border-emerald-200 bg-emerald-50/70 hover:border-rmg-800 hover:bg-emerald-50 transition-all flex items-center justify-between gap-3 group"
-          >
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-rmg-900 text-lime-accent shrink-0">
-                <Building2 className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="font-extrabold text-gray-900 text-xs">
-                  Garment Manufacturer / Factory Owner?
+          {/* Factory & Supplier Registration Redirect Banners */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Link
+              to="/factories/register"
+              className="p-4 rounded-2xl border-2 border-emerald-200 bg-emerald-50/70 hover:border-rmg-800 hover:bg-emerald-50 transition-all flex flex-col justify-between gap-3 group"
+            >
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-xl bg-rmg-900 text-lime-accent shrink-0">
+                  <Building2 className="w-5 h-5" />
                 </div>
-                <p className="text-[11px] text-gray-600 mt-0.5">
-                  Use the dedicated <strong>Factory Registration</strong> wizard to list capabilities, machinery, certificates &amp; gallery.
-                </p>
+                <div>
+                  <div className="font-extrabold text-gray-900 text-xs">
+                    Garment Factory Owner?
+                  </div>
+                  <p className="text-[11px] text-gray-600 mt-0.5">
+                    Launch the 7-step Factory Registration wizard.
+                  </p>
+                </div>
               </div>
-            </div>
-            <span className="px-3.5 py-2 rounded-xl bg-rmg-900 text-white font-bold text-xs shrink-0 group-hover:bg-rmg-800">
-              Factory Registration →
-            </span>
-          </Link>
+              <span className="self-start px-3 py-1.5 rounded-xl bg-rmg-900 text-white font-bold text-[11px] group-hover:bg-rmg-800">
+                Factory Registration →
+              </span>
+            </Link>
+
+            <Link
+              to="/suppliers/register"
+              className="p-4 rounded-2xl border-2 border-teal-200 bg-teal-50/60 hover:border-emerald-600 hover:bg-emerald-50 transition-all flex flex-col justify-between gap-3 group"
+            >
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-xl bg-emerald-600 text-white shrink-0">
+                  <Layers className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="font-extrabold text-gray-900 text-xs">
+                    RMG Supplier / Mill Partner?
+                  </div>
+                  <p className="text-[11px] text-gray-600 mt-0.5">
+                    Complete our premium 9-step Supplier Onboarding form.
+                  </p>
+                </div>
+              </div>
+              <span className="self-start px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-[11px] group-hover:bg-emerald-700">
+                Supplier Registration →
+              </span>
+            </Link>
+          </div>
 
           {/* Role Selection Grid */}
           <div>

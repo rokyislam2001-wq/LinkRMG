@@ -1,10 +1,10 @@
 import React, { useState, useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useData } from '../context/DataContext';
 import { Supplier, SupplierCategory } from '../types';
 import { VerificationBadge } from '../components/common/Badge';
 import { InquiryModal } from '../components/factory/InquiryModal';
-import { Search, MapPin, Tag, Mail, Phone, ArrowRight } from 'lucide-react';
+import { Search, MapPin, Tag, Mail, Phone, ArrowRight, Plus } from 'lucide-react';
 
 const SUPPLIER_CATEGORIES: (SupplierCategory | 'All Categories')[] = [
   'All Categories',
@@ -54,19 +54,29 @@ export const SupplierDirectoryPage: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* Header */}
-        <div className="mb-8">
-          <div className="flex items-center gap-2 text-xs text-gray-500 mb-2">
-            <span>Home</span>
-            <span>/</span>
-            <span className="text-gray-900 font-semibold">Supplier Marketplace</span>
+        <div className="mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-xs text-gray-500 mb-2">
+              <span>Home</span>
+              <span>/</span>
+              <span className="text-gray-900 font-semibold">Supplier Marketplace</span>
+            </div>
+
+            <h1 className="text-3xl font-extrabold text-gray-900 tracking-tight">
+              Bangladesh RMG Supplier Marketplace
+            </h1>
+            <p className="text-sm text-gray-600 mt-1 max-w-2xl">
+              Find domestic fabric spinners, trims, zipper innovators, sewing machinery distributors, and accredited testing laboratories.
+            </p>
           </div>
 
-          <h1 className="text-3xl font-extrabold text-gray-900 tracking-tight">
-            Bangladesh RMG Supplier Marketplace
-          </h1>
-          <p className="text-sm text-gray-600 mt-1 max-w-2xl">
-            Find domestic fabric spinners, trims, zipper innovators, sewing machinery distributors, and accredited testing laboratories.
-          </p>
+          <Link
+            to="/suppliers/register"
+            className="px-5 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 shadow-sm transition-colors shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Register as Supplier</span>
+          </Link>
         </div>
 
         {/* Filter Bar */}

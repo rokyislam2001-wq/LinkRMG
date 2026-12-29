@@ -236,6 +236,15 @@ export const Navbar: React.FC = () => {
                             Factory Registration
                           </Link>
                         )}
+                        {(role === 'supplier' || role === 'admin') && (
+                          <Link
+                            to="/suppliers/register"
+                            onClick={() => setRoleSwitcherOpen(false)}
+                            className="block px-4 py-2 text-xs text-emerald-700 hover:bg-emerald-50 font-bold"
+                          >
+                            Supplier Registration
+                          </Link>
+                        )}
                         <Link
                           to="/signup"
                           onClick={() => setRoleSwitcherOpen(false)}
@@ -361,6 +370,13 @@ export const Navbar: React.FC = () => {
               className="w-full text-center bg-rmg-800 text-white font-bold py-2.5 rounded-xl text-xs border border-rmg-700"
             >
               Factory Registration
+            </Link>
+            <Link
+              to="/suppliers/register"
+              onClick={() => setMobileMenuOpen(false)}
+              className="w-full text-center bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-xs border border-emerald-600"
+            >
+              Supplier Registration
             </Link>
             {currentUser ? (
               <>

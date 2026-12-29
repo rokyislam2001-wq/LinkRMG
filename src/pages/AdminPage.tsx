@@ -27,6 +27,9 @@ import { useData } from '../context/DataContext';
 import { VerificationBadge, ComplianceScoreBadge } from '../components/common/Badge';
 import { Modal } from '../components/common/Modal';
 import { FactoryReviewModal } from '../components/admin/FactoryReviewModal';
+import { SupplierRegistrationReviewModal } from '../components/admin/SupplierRegistrationReviewModal';
+import { SupplierRegistrationService } from '../lib/supplierRegistrationService';
+import { SupplierRegistrationData } from '../types/supplierRegistration';
 import { getCertificationExpiryInfo } from '../lib/factoryConstants';
 import {
   AccountStatus,
@@ -119,6 +122,15 @@ export const AdminPage: React.FC = () => {
   const [auditNote, setAuditNote] = useState('');
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [reviewFactoryId, setReviewFactoryId] = useState<string | null>(null);
+  const [supplierRegistrations, setSupplierRegistrations] = useState<SupplierRegistrationData[]>(() =>
+    SupplierRegistrationService.listAll()
+  );
+  const [reviewSupplierRegId, setReviewSupplierRegId] = useState<string | null>(null);
+
+  const reviewSupplierReg = useMemo(
+    () => (reviewSupplierRegId ? supplierRegistrations.find((r) => r.id === reviewSupplierRegId) || null : null),
+    [reviewSupplierRegId, supplierRegistrations]
+  );
 
   const reviewFactory = useMemo(
     () => (reviewFactoryId ? factories.find((f) => f.id === reviewFactoryId) || null : null),
@@ -888,6 +900,22 @@ export const AdminPage: React.FC = () => {
                       </td>
                       <td className="p-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          {(() => {
+                            const matchedReg = supplierRegistrations.find(
+                              (r) =>
+                                r.linkedSupplierId === sup.id ||
+                                r.companyInfo.companyName.toLowerCase() === sup.companyName.toLowerCase()
+                            );
+                            if (!matchedReg) return null;
+                            return (
+                              <button
+                                onClick={() => setReviewSupplierRegId(matchedReg.id)}
+                                className="px-2.5 py-1.5 rounded-lg bg-rmg-900 hover:bg-rmg-800 text-white font-bold"
+                              >
+                                Review Certs
+                              </button>
+                            );
+                          })()}
                           {sup.verificationStatus !== 'verified' && (
                             <button
                               onClick={() => openVerificationModal({ kind: 'supplier', item: sup }, 'verified')}
@@ -1400,6 +1428,34 @@ export const AdminPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+      {/* Supplier Registration & Certificate Verification Modal */}
+      <SupplierRegistrationReviewModal
+        registration={reviewSupplierReg}
+        adminName={currentUser?.fullName || 'LinkRMG Admin'}
+        onClose={() => setReviewSupplierRegId(null)}
+        onUpdated={(updated) => {
+          setSupplierRegistrations((prev) =>
+            prev.map((r) => (r.id === updated.id ? updated : r))
+          );
+          if (updated.linkedSupplierId) {
+            const mappedStatus: VerificationStatus =
+              updated.adminStatus === 'Verified'
+                ? 'verified'
+                : updated.adminStatus === 'Rejected'
+                ? 'rejected'
+                : 'pending';
+            updateSupplierVerification(
+              updated.linkedSupplierId,
+              mappedStatus,
+              updated.adminRemarks
+            );
+          }
+          showBanner(
+            'success',
+            `Updated "${updated.companyInfo.companyName}" (${updated.adminStatus}).`
+          );
+        }}
+      />
     </div>
   );
 };

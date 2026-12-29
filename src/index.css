@@ -27,3 +27,34 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #8eaFA0;
 }
+
+/* Smooth Enterprise Wizard Transitions */
+@keyframes linkrmgFadeSlide {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes linkrmgToastIn {
+  0% {
+    opacity: 0;
+    transform: translateX(24px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.animate-wizard-step {
+  animation: linkrmgFadeSlide 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-toast-in {
+  animation: linkrmgToastIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

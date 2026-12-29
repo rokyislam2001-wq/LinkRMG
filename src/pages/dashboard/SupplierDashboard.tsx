@@ -1,18 +1,27 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { VerificationBadge } from '../../components/common/Badge';
 import { Modal } from '../../components/common/Modal';
-import { SupplierProduct } from '../../types';
-import { Layers, Plus, Mail, MapPin, Tag, Trash2, CheckCircle2 } from 'lucide-react';
+import { SupplierStatusBanner } from '../../components/supplier-wizard/SupplierStatusBanner';
+import { SupplierRegistrationService } from '../../lib/supplierRegistrationService';
+import { Layers, Plus, Tag, ShieldCheck, Award, Cpu, FileText } from 'lucide-react';
 import { formatDate } from '../../lib/utils';
 
 export const SupplierDashboard: React.FC = () => {
+  const navigate = useNavigate();
   const { currentUser } = useAuth();
   const { suppliers, addSupplierProduct, inquiries, updateInquiryStatus } = useData();
 
   // Find supplier owned by user or fallback
   const mySupplier = suppliers.find(s => s.ownerId === (currentUser?.id || 'user-supplier-1')) || suppliers[0];
+  const myRegistration = useMemo(
+    () => SupplierRegistrationService.getByOwnerId(currentUser?.id || 'user-supplier-1'),
+    [currentUser?.id]
+  );
+  const derivedAdminStatus = myRegistration?.adminStatus || (mySupplier?.verificationStatus === 'verified' ? 'Verified' : mySupplier?.verificationStatus === 'rejected' ? 'Rejected' : mySupplier?.verificationStatus === 'pending' ? 'Pending Review' : 'Incomplete');
+  const pendingCertCount = myRegistration?.certifications.filter(c => c.verificationStatus === 'Pending Review').length || 0;
 
   const [isAddProductOpen, setIsAddProductOpen] = useState(false);
   const [productName, setProductName] = useState('');
@@ -66,13 +75,84 @@ export const SupplierDashboard: React.FC = () => {
             </div>
           </div>
 
-          <button
-            onClick={() => setIsAddProductOpen(true)}
-            className="px-5 py-3 rounded-xl bg-rmg-900 hover:bg-rmg-800 text-white font-bold text-xs flex items-center gap-2 shadow-sm"
-          >
-            <Plus className="w-4 h-4 text-lime-accent" />
-            <span>Publish Catalog Item</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              to={myRegistration ? `/suppliers/edit/${myRegistration.id}` : '/suppliers/register'}
+              className="px-4 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-2 shadow-sm transition-colors"
+            >
+              <ShieldCheck className="w-4 h-4" />
+              <span>{myRegistration ? 'Edit Registration Form' : 'Complete Supplier Registration'}</span>
+            </Link>
+
+            <button
+              onClick={() => setIsAddProductOpen(true)}
+              className="px-5 py-3 rounded-xl bg-rmg-900 hover:bg-rmg-800 text-white font-bold text-xs flex items-center gap-2 shadow-sm"
+            >
+              <Plus className="w-4 h-4 text-lime-accent" />
+              <span>Publish Catalog Item</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Supplier Registration Verification Status Banner */}
+        <div className="mb-8 space-y-4">
+          <SupplierStatusBanner
+            status={derivedAdminStatus}
+            completionPct={myRegistration?.completionPercentage || 0}
+            adminRemarks={myRegistration?.adminRemarks}
+            reviewedBy={myRegistration?.reviewedBy}
+            submittedAt={myRegistration?.submittedAt}
+            pendingCertCount={pendingCertCount}
+            actionLabel={myRegistration ? 'Open 9-Step Form' : 'Start Registration Wizard'}
+            onAction={() => {
+              navigate(
+                myRegistration
+                  ? `/suppliers/edit/${myRegistration.id}`
+                  : '/suppliers/register'
+              );
+            }}
+          />
+
+          {myRegistration && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="bg-white rounded-2xl p-4 border border-gray-200 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                  <Award className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[11px] font-semibold text-gray-500 block">Certificates Submitted</span>
+                  <strong className="text-lg font-black text-gray-900">
+                    {myRegistration.certifications.length}
+                    <span className="text-[11px] font-semibold text-amber-700 ml-1.5">
+                      ({pendingCertCount} Pending)
+                    </span>
+                  </strong>
+                </div>
+              </div>
+              <div className="bg-white rounded-2xl p-4 border border-gray-200 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
+                  <Cpu className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[11px] font-semibold text-gray-500 block">Machinery Listed</span>
+                  <strong className="text-lg font-black text-gray-900">
+                    {myRegistration.machinery.filter(m => m.machineName.trim()).length} Types
+                  </strong>
+                </div>
+              </div>
+              <div className="bg-white rounded-2xl p-4 border border-gray-200 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-[11px] font-semibold text-gray-500 block">Profile Completion</span>
+                  <strong className="text-lg font-black text-emerald-700">
+                    {myRegistration.completionPercentage}%
+                  </strong>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 2 Column Layout: Catalog & Inquiries */}
