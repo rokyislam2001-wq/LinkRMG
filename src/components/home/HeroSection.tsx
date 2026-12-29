@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Search, ArrowRight, ShieldCheck, CheckCircle2, Factory as FactoryIcon, Sparkles, MapPin } from 'lucide-react';
+import { Search, ArrowRight, ShieldCheck, CheckCircle2, Sparkles, MapPin } from 'lucide-react';
 import { useData } from '../../context/DataContext';
 
 export const HeroSection: React.FC = () => {
@@ -353,14 +353,6 @@ export const HeroSection: React.FC = () => {
               >
                 <span>Explore Factories</span>
                 <ArrowRight className="w-4 h-4" />
-              </button>
-
-              <button
-                onClick={() => navigate('/factories/register')}
-                className="px-6 py-3 bg-rmg-800/80 hover:bg-rmg-800 text-white font-semibold rounded-xl text-sm border border-rmg-700 transition-all flex items-center gap-2"
-              >
-                <FactoryIcon className="w-4 h-4 text-lime-accent" />
-                <span>Factory Registration</span>
               </button>
             </div>
           </div>

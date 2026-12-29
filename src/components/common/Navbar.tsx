@@ -323,13 +323,6 @@ export const Navbar: React.FC = () => {
             ) : (
               <div className="flex items-center gap-2">
                 <Link
-                  to="/factories/register"
-                  className="bg-rmg-800 hover:bg-rmg-700 text-white font-semibold px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5 border border-rmg-700 transition-colors"
-                >
-                  <Building2 className="w-4 h-4 text-lime-accent" />
-                  <span>Factory Registration</span>
-                </Link>
-                <Link
                   to="/login"
                   className="text-rmg-100 hover:text-white font-semibold px-3 py-2 rounded-xl text-xs flex items-center gap-1.5 hover:bg-rmg-800 transition-colors"
                 >
@@ -407,13 +400,6 @@ export const Navbar: React.FC = () => {
           </div>
 
           <div className="pt-2 border-t border-rmg-800 flex flex-col gap-2">
-            <Link
-              to="/factories/register"
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full text-center bg-rmg-800 text-white font-bold py-2.5 rounded-xl text-xs border border-rmg-700"
-            >
-              Factory Registration
-            </Link>
             {currentUser ? (
               <>
                 <Link
