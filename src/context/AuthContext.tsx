@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { AccountStatus, AuditLog, UserProfile, UserRole } from '../types';
 import { StorageRepository } from '../lib/storage';
-import { ApiClient } from '../lib/api';
+import { ApiClient, CURRENT_USER_KEY, clearLegacySession } from '../lib/api';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 export interface AuthResult {
@@ -37,27 +37,21 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const CURRENT_USER_KEY = 'loomatrix_active_user_v1';
-
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [profiles, setProfiles] = useState<UserProfile[]>(() => StorageRepository.getProfiles());
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
     try {
+      clearLegacySession();
       const saved = localStorage.getItem(CURRENT_USER_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as UserProfile;
         if (parsed?.id === 'user-admin-1' || parsed?.email?.toLowerCase() === 'admin@linkrmg.com') {
           localStorage.removeItem(CURRENT_USER_KEY);
-        } else {
-          return parsed;
+          return null;
         }
+        return parsed;
       }
-      const cachedProfiles = StorageRepository.getProfiles();
-      return (
-        cachedProfiles.find((p) => p.role === 'buyer') ||
-        cachedProfiles.find((p) => p.role !== 'admin') ||
-        null
-      );
+      return null;
     } catch {
       return null;
     }

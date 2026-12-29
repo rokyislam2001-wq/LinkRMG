@@ -29,9 +29,20 @@ export interface BootstrapPayload {
   savedFactoryIds: string[];
 }
 
+export const CURRENT_USER_KEY = 'loomatrix_active_user_v2';
+const LEGACY_CURRENT_USER_KEY = 'loomatrix_active_user_v1';
+
+export function clearLegacySession(): void {
+  try {
+    localStorage.removeItem(LEGACY_CURRENT_USER_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 function getActiveUserId(): string | undefined {
   try {
-    const raw = localStorage.getItem('loomatrix_active_user_v1');
+    const raw = localStorage.getItem(CURRENT_USER_KEY);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw);
     return typeof parsed?.id === 'string' ? parsed.id : undefined;
